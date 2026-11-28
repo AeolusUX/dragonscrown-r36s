@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "hle.h"
+#include "savemgr.h"
 #include "menutext.h"
 
 #define SCE_O_RDONLY 0x0001
@@ -198,12 +199,7 @@ static int write_slot(unsigned slot, const void *param)
     if (param)
         memcpy(buf, param, sizeof(buf));
     make_parents(host);
-    FILE *f = fopen(host, "wb");
-    if (!f)
-        return -1;
-    size_t n = fwrite(buf, 1, sizeof(buf), f);
-    fclose(f);
-    return n == sizeof(buf) ? 0 : -1;
+    return savemgr_write_file(host, buf, sizeof(buf), 0, 1) ? -1 : 0;
 }
 
 /* Size of the files in the save folder (not sce_sys), in KB rounded up. */
@@ -298,12 +294,17 @@ static int hle_sceAppUtilSaveDataDataSave(const uint8_t *slot, const uint8_t *fi
         memcpy(&id, slot, 4);
         memcpy(&param, slot + 4, 4);
         char host[1024];
-        if (param || slot_path(id, host, sizeof(host)) || access(host, F_OK)) {
+        /* A new slot parameter for a slot that exists: the game is
+         * overwriting that save slot, so keep a copy first. */
+        const int exists = !slot_path(id, host, sizeof(host)) && !access(host, F_OK);
+        savemgr_before_save(param && exists ? (int)id : -1);
+        if (param || !exists) {
             if (write_slot(id, param))
                 fprintf(stderr, "[dcrt] apputil: could not write slot %u\n", id);
         }
         fprintf(stderr, "[dcrt] apputil: save into slot %u (%s param), %u files\n", id, param ? "new" : "same", count);
     } else {
+        savemgr_before_save(-1);
         fprintf(stderr, "[dcrt] apputil: save, no slot, %u files\n", count);
     }
     for (unsigned i = 0; files && i < count; i++) {
@@ -328,23 +329,21 @@ static int hle_sceAppUtilSaveDataDataSave(const uint8_t *slot, const uint8_t *fi
             fprintf(stderr, "[dcrt] apputil:   folder %s\n", path);
             continue;
         }
-        int fd = open(host, O_WRONLY | O_CREAT | (mode == 1 ? O_TRUNC : 0), 0644);
-        if (fd < 0) {
-            fprintf(stderr, "[dcrt] apputil:   cannot open %s (errno %d)\n", host, errno);
-            return (int)0x80100643; /* SCE_APPUTIL_ERROR_SAVEDATA_NO_SPACE_FS */
-        }
         if (buf && size && getenv("DCRT_TRACE_IO")) {
             fprintf(stderr, "[dcrt] apputil:   buf %p\n", buf);
             log_chunks("save", buf, size);
         }
-        ssize_t n = buf && size ? pwrite(fd, buf, size, (off_t)offset) : 0;
-        fsync(fd);
-        close(fd);
-        fprintf(stderr, "[dcrt] apputil:   file %s: %u bytes at %lld, mode %u -> %d\n", path, size,
-                (long long)offset, mode, (int)n);
-        if (n < 0 || (uint32_t)n != (buf ? size : 0))
-            return (int)0x80100643;
+        /* Written to a temporary file and renamed over the old one, so a
+         * crash or flat battery mid-save leaves the previous save intact. */
+        const int err = savemgr_write_file(host, buf, buf ? size : 0, offset, mode == 1);
+        fprintf(stderr, "[dcrt] apputil:   file %s: %u bytes at %lld, mode %u -> %s\n", path, size,
+                (long long)offset, mode, err ? strerror(err) : "ok");
+        if (err) {
+            savemgr_after_save();
+            return (int)0x80100643; /* SCE_APPUTIL_ERROR_SAVEDATA_NO_SPACE_FS */
+        }
     }
+    savemgr_after_save();
     return 0;
 }
 
@@ -353,6 +352,7 @@ static int hle_sceAppUtilSaveDataDataRemove(const uint8_t *slot, const uint8_t *
                                             const void *mount_point)
 {
     (void)mount_point;
+    savemgr_before_save(-1);
     for (unsigned i = 0; items && i < count; i++) {
         const char *path;
         memcpy(&path, items + i * 0x2C, 4);
@@ -369,6 +369,7 @@ static int hle_sceAppUtilSaveDataDataRemove(const uint8_t *slot, const uint8_t *
         memcpy(&id, slot, 4);
         fprintf(stderr, "[dcrt] apputil: remove in slot %u\n", id);
     }
+    savemgr_after_save();
     return 0;
 }
 

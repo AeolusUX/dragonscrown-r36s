@@ -1,0 +1,207 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Host test for savemgr.c (safe writes, backups, manifest check, import) and
+ * menutext.c (the Exit Game label edit), on synthetic data only.
+ */
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "../src/menutext.h"
+#include "../src/savemgr.h"
+
+/* Stubs for hle.c / hle_kernel.c. */
+static char g_save[512];
+const char *hle_save_dir(void) { return g_save; }
+static void *g_block;
+static uint32_t g_block_size;
+unsigned hle_memblocks(void **base, uint32_t *size, unsigned max)
+{
+    if (!g_block || !max)
+        return 0;
+    base[0] = g_block;
+    size[0] = g_block_size;
+    return 1;
+}
+
+static int failures;
+#define CHECK(c)                                                         \
+    do {                                                                 \
+        if (!(c)) {                                                      \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
+            failures++;                                                  \
+        }                                                                \
+    } while (0)
+
+static void put(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    fputs(text, f);
+    fclose(f);
+}
+
+static int slurp(const char *path, char *out, size_t n)
+{
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return -1;
+    size_t k = fread(out, 1, n - 1, f);
+    out[k] = 0;
+    fclose(f);
+    return 0;
+}
+
+static int count_prefix(const char *dir, const char *prefix)
+{
+    DIR *d = opendir(dir);
+    int n = 0;
+    struct dirent *e;
+    while (d && (e = readdir(d)))
+        if (!strncmp(e->d_name, prefix, strlen(prefix)))
+            n++;
+    if (d)
+        closedir(d);
+    return n;
+}
+
+static void test_savemgr(const char *root)
+{
+    char p[2048], q[2048], buf[256];
+    snprintf(g_save, sizeof(g_save), "%s/save", root);
+    mkdir(g_save, 0755);
+    snprintf(p, sizeof(p), "%s/sce_sys", g_save);
+    mkdir(p, 0755);
+    savemgr_init(); /* empty save: nothing to do */
+
+    /* Safe writes: whole file, then a write at an offset keeps the rest. */
+    snprintf(p, sizeof(p), "%s/SAVE0.DAT", g_save);
+    CHECK(savemgr_write_file(p, "hello world", 11, 0, 1) == 0);
+    CHECK(savemgr_write_file(p, "THERE", 5, 6, 0) == 0);
+    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "hello THERE"));
+    snprintf(q, sizeof(q), "%s/sce_sys/dcrt_slot0", g_save);
+    CHECK(savemgr_write_file(q, "slot", 4, 0, 1) == 0);
+    snprintf(q, sizeof(q), "%s/.dcrt-tmp-SAVE0.DAT", g_save);
+    CHECK(access(q, F_OK) != 0); /* no temporary file left */
+
+    /* Backups: the first save makes an automatic one, a second right after
+     * doesn't; overwriting a slot always does. */
+    char backups[1024];
+    snprintf(backups, sizeof(backups), "%s/save-backups", root);
+    savemgr_before_save(-1);
+    savemgr_after_save();
+    savemgr_before_save(-1);
+    savemgr_after_save();
+    CHECK(count_prefix(backups, "auto-") == 1);
+    savemgr_before_save(0);
+    CHECK(count_prefix(backups, "before-overwrite-slot0-") == 1);
+    char name[256];
+    CHECK(savemgr_backup("manual", name, sizeof(name)) == 0 && !strncmp(name, "manual-", 7));
+    snprintf(q, sizeof(q), "%s/%s/SAVE0.DAT", backups, name);
+    CHECK(slurp(q, buf, sizeof(buf)) == 0 && !strcmp(buf, "hello THERE"));
+
+    /* The manifest matches; an outside change is noticed and kept. */
+    savemgr_after_save();
+    savemgr_init();
+    CHECK(count_prefix(backups, "check-failed-") == 0);
+    put(p, "changed outside");
+    savemgr_init();
+    CHECK(count_prefix(backups, "check-failed-") == 1);
+
+    /* Import: a backup folder dropped into save-import replaces the save,
+     * the old one is backed up and save-import is emptied. */
+    char imp[1024], sub[1100];
+    snprintf(imp, sizeof(imp), "%s/save-import", root);
+    mkdir(imp, 0755);
+    snprintf(sub, sizeof(sub), "%s/mysave", imp);
+    mkdir(sub, 0755);
+    snprintf(q, sizeof(q), "%s/sce_sys", sub);
+    mkdir(q, 0755);
+    snprintf(q, sizeof(q), "%s/sce_sys/dcrt_slot0", sub);
+    put(q, "slot");
+    snprintf(q, sizeof(q), "%s/SAVE0.DAT", sub);
+    put(q, "imported");
+    savemgr_init();
+    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "imported"));
+    CHECK(count_prefix(backups, "before-import-") == 1);
+    CHECK(count_prefix(backups, "imported-") == 1);
+    CHECK(count_prefix(imp, "mysave") == 0);
+
+    /* Something that isn't a dcrt save is left alone. */
+    snprintf(q, sizeof(q), "%s/notes.txt", imp);
+    put(q, "x");
+    savemgr_init();
+    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "imported"));
+    CHECK(access(q, F_OK) == 0);
+}
+
+/* A synthetic message sheet with the three strings in their places. */
+static void test_menutext(int filled_table)
+{
+    const uint32_t size = 0xbbe0, count = 0x57f, strings = 0x20 + count * 4;
+    g_block_size = 4 << 20;
+    g_block = mmap(NULL, g_block_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    uint8_t *s = (uint8_t *)g_block + 0x123450; /* not aligned to the scan chunks */
+    memcpy(s, "FMSB", 4);
+    memcpy(s + 4, &size, 4);
+    const uint32_t header = 0x20;
+    memcpy(s + 8, &header, 4);
+    memcpy(s + 0x14, &count, 4);
+    uint32_t at = strings;
+    for (unsigned i = 0; i < count && at < size - 64; i++) {
+        char t[64];
+        if (i == 353)
+            strcpy(t, "PlayStation$Store");
+        else if (i == 360)
+            strcpy(t, "Accessing ##(PSSTORE).");
+        else if (i == 426)
+            strcpy(t, "Connect to ##(PSSTORE)?");
+        else
+            snprintf(t, sizeof(t), "s%u", i);
+        if (filled_table)
+            memcpy(s + 0x20 + i * 4, &at, 4);
+        strcpy((char *)s + at, t);
+        at += (uint32_t)strlen(t) + 1;
+    }
+    menutext_note_open(5, "app0:DRACRO.CPK");
+    menutext_note_read(5, 0, 2048);
+    /* The worker scans after a second. */
+    for (int i = 0; i < 40; i++) {
+        usleep(100000);
+        if (memmem(s, size, "Exit Game", 9))
+            break;
+    }
+    usleep(100000);
+    const char *label = memmem(s, size, "Exit Game", 9);
+    CHECK(label != NULL);
+    if (label && filled_table)
+        CHECK(!strcmp(label, "Exit Game"));
+    if (label && !filled_table)
+        CHECK(!strcmp(label, "Exit Game        ")); /* padded to 17 */
+    CHECK(memmem(s, size, "Quit to the launcher.", 21) != NULL);
+    CHECK(memmem(s, size, "Exit the game?", 14) != NULL);
+    /* The number of strings is unchanged. */
+    unsigned n = 0;
+    for (uint32_t p = strings; p < at; p++)
+        n += s[p] == 0;
+    if (!filled_table)
+        CHECK(n == count || n == (at - strings ? n : 0));
+    munmap(g_block, g_block_size);
+    g_block = NULL;
+}
+
+int main(void)
+{
+    char root[] = "/tmp/dcrt-savemgr-XXXXXX";
+    if (!mkdtemp(root))
+        return 1;
+    test_savemgr(root);
+    test_menutext(1);
+    printf(failures ? "FAILED (%d)\n" : "PASS\n", failures);
+    return failures ? 1 : 0;
+}

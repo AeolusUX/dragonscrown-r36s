@@ -17,6 +17,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+#include "savemgr.h"
 #include "hle.h"
 #include "loader.h"
 #include "vita_elf.h"
@@ -336,6 +337,7 @@ int main(int argc, char **argv)
            lm.vars_missing);
     if (!run)
         return 0;
+    savemgr_init(); /* import from save-import/, check the save */
     printf("[dcrt] calling module_start at %#x\n", m.module_start);
     fflush(stdout);
     int rc = loader_call_start(&m, 0, NULL);
