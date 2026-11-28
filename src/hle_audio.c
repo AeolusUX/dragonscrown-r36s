@@ -1,0 +1,331 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * SceAudio output ports on SDL2 audio. Each Vita port becomes an SDL audio
+ * device fed with SDL_QueueAudio. sceAudioOutOutput blocks like on the Vita:
+ * it returns once no more than about two buffers are waiting, which also
+ * paces the game's sound thread. Without an audio device the port still
+ * keeps time by sleeping for one buffer's length.
+ *
+ * DCRT_AUDIO=0 turns real output off (timing only). DCRT_AUDIO_STATS=1
+ * logs the peak and RMS level of port 0 every five seconds.
+ */
+#include <dlfcn.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include <SDL.h>
+
+#include "hle.h"
+
+#define AUDIO_MAX_PORTS 8
+#define AUDIO_VOLUME_MAX 32768
+#define AUDIO_MODE_MONO 0
+#define AUDIO_ERROR_INVALID_PORT 0x80260105
+#define AUDIO_ERROR_PORT_FULL 0x80260107
+#define AUDIO_ERROR_INVALID_SIZE 0x80260102
+
+typedef struct {
+    int used;
+    int type;
+    uint32_t len;   /* samples per channel in one buffer */
+    uint32_t freq;
+    int channels;
+    int vol[2];
+    SDL_AudioDeviceID dev;
+    int16_t *mix;   /* one buffer after volume */
+    struct timespec next; /* timing when there is no device */
+} Port;
+
+static Port g_ports[AUDIO_MAX_PORTS];
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int (*p_SDL_InitSubSystem)(Uint32);
+static SDL_AudioDeviceID (*p_SDL_OpenAudioDevice)(const char *, int,
+                                                  const SDL_AudioSpec *,
+                                                  SDL_AudioSpec *, int);
+static void (*p_SDL_PauseAudioDevice)(SDL_AudioDeviceID, int);
+static int (*p_SDL_QueueAudio)(SDL_AudioDeviceID, const void *, Uint32);
+static Uint32 (*p_SDL_GetQueuedAudioSize)(SDL_AudioDeviceID);
+static void (*p_SDL_CloseAudioDevice)(SDL_AudioDeviceID);
+static const char *(*p_SDL_GetError)(void);
+static const char *(*p_SDL_GetCurrentAudioDriver)(void);
+
+/* 1 = SDL audio usable, 0 = timing only. */
+static int audio_ready(void)
+{
+    static int state = -1;
+    if (state >= 0)
+        return state;
+    state = 0;
+    const char *e = getenv("DCRT_AUDIO");
+    if (e && *e == '0') {
+        fprintf(stderr, "[dcrt] audio: off (DCRT_AUDIO=0)\n");
+        return state;
+    }
+    void *h = dlopen("libSDL2-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
+    if (!h) {
+        fprintf(stderr, "[dcrt] audio: no SDL2 (%s)\n", dlerror());
+        return state;
+    }
+#define SYM(n) *(void **)&p_##n = dlsym(h, #n); if (!p_##n) return state;
+    SYM(SDL_InitSubSystem) SYM(SDL_OpenAudioDevice) SYM(SDL_PauseAudioDevice)
+    SYM(SDL_QueueAudio) SYM(SDL_GetQueuedAudioSize) SYM(SDL_CloseAudioDevice)
+    SYM(SDL_GetError) SYM(SDL_GetCurrentAudioDriver)
+#undef SYM
+    if (p_SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        fprintf(stderr, "[dcrt] audio: SDL audio init failed: %s\n", p_SDL_GetError());
+        return state;
+    }
+    state = 1;
+    return state;
+}
+
+static Port *get_port(int id)
+{
+    if (id < 0 || id >= AUDIO_MAX_PORTS || !g_ports[id].used)
+        return NULL;
+    return &g_ports[id];
+}
+
+static void open_device(Port *p, int id)
+{
+    if (!audio_ready())
+        return;
+    SDL_AudioSpec want, have;
+    memset(&want, 0, sizeof(want));
+    want.freq = (int)p->freq;
+    want.format = AUDIO_S16SYS;
+    want.channels = (Uint8)p->channels;
+    /* A device buffer of a few game buffers: dArkOS mixes through dmix with
+     * 1024-frame periods, and 256 frames ran it dry (crackling). */
+    want.samples = 1024;
+    p->dev = p_SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if (!p->dev) {
+        fprintf(stderr, "[dcrt] audio: port %d: no device: %s\n", id, p_SDL_GetError());
+        return;
+    }
+    p_SDL_PauseAudioDevice(p->dev, 0);
+    fprintf(stderr, "[dcrt] audio: port %d on SDL driver %s: %d Hz, %d channels, format %#x, %d samples\n", id,
+            p_SDL_GetCurrentAudioDriver() ? p_SDL_GetCurrentAudioDriver() : "?", have.freq, have.channels,
+            have.format, have.samples);
+}
+
+static void close_device(Port *p)
+{
+    if (p->dev)
+        p_SDL_CloseAudioDevice(p->dev);
+    p->dev = 0;
+}
+
+static int hle_sceAudioOutOpenPort(int type, int len, int freq, int mode)
+{
+    if (len <= 0 || len > 65472 || freq <= 0)
+        return (int)AUDIO_ERROR_INVALID_SIZE;
+    pthread_mutex_lock(&g_lock);
+    int id = -1;
+    for (int i = 0; i < AUDIO_MAX_PORTS; i++)
+        if (!g_ports[i].used) {
+            id = i;
+            break;
+        }
+    if (id < 0) {
+        pthread_mutex_unlock(&g_lock);
+        return (int)AUDIO_ERROR_PORT_FULL;
+    }
+    Port *p = &g_ports[id];
+    memset(p, 0, sizeof(*p));
+    p->used = 1;
+    p->type = type;
+    p->len = (uint32_t)len;
+    p->freq = (uint32_t)freq;
+    p->channels = mode == AUDIO_MODE_MONO ? 1 : 2;
+    p->vol[0] = p->vol[1] = AUDIO_VOLUME_MAX;
+    p->mix = malloc((size_t)len * (size_t)p->channels * sizeof(int16_t));
+    open_device(p, id);
+    pthread_mutex_unlock(&g_lock);
+    fprintf(stderr, "[dcrt] audio: port %d open: type %d, %d samples, %d Hz, %s%s\n", id,
+            type, len, freq, p->channels == 1 ? "mono" : "stereo",
+            p->dev ? "" : " (timing only)");
+    return id;
+}
+
+static int hle_sceAudioOutReleasePort(int id)
+{
+    pthread_mutex_lock(&g_lock);
+    Port *p = get_port(id);
+    if (p) {
+        close_device(p);
+        free(p->mix);
+        p->used = 0;
+    }
+    pthread_mutex_unlock(&g_lock);
+    return p ? 0 : (int)AUDIO_ERROR_INVALID_PORT;
+}
+
+static void sleep_buffer(Port *p)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    long long ns = (long long)p->len * 1000000000ll / p->freq;
+    if (p->next.tv_sec == 0 ||
+        (now.tv_sec - p->next.tv_sec) * 1000000000ll + (now.tv_nsec - p->next.tv_nsec) > 4 * ns)
+        p->next = now;
+    long long t = p->next.tv_nsec + ns;
+    p->next.tv_sec += t / 1000000000ll;
+    p->next.tv_nsec = t % 1000000000ll;
+    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &p->next, NULL);
+}
+
+static void level_stats(const Port *p, int id, const int16_t *buf)
+{
+    static int on = -1;
+    static double sum;
+    static int peak;
+    static uint64_t samples, nonzero;
+    if (on < 0) {
+        const char *e = getenv("DCRT_AUDIO_STATS");
+        on = e && *e && *e != '0';
+    }
+    if (!on || id != 0)
+        return;
+    const uint32_t n = p->len * (uint32_t)p->channels;
+    for (uint32_t i = 0; i < n; i++) {
+        const int v = buf[i] < 0 ? -buf[i] : buf[i];
+        sum += (double)v * v;
+        if (v > peak)
+            peak = v;
+        nonzero += v != 0;
+    }
+    samples += n;
+    if (samples >= (uint64_t)p->freq * (uint64_t)p->channels * 5) {
+        fprintf(stderr, "[dcrt] audio: port 0 level: peak %d, rms %.0f, %.1f%% non-zero samples\n", peak,
+                sqrt(sum / (double)samples), 100.0 * (double)nonzero / (double)samples);
+        sum = 0;
+        peak = 0;
+        samples = nonzero = 0;
+    }
+}
+
+static int hle_sceAudioOutOutput(int id, const int16_t *buf)
+{
+    Port *p = get_port(id);
+    if (!p)
+        return (int)AUDIO_ERROR_INVALID_PORT;
+    if (!buf)
+        return 0; /* NULL waits for the previous buffer only */
+    level_stats(p, id, buf);
+    if (!p->dev) {
+        sleep_buffer(p);
+        return 0;
+    }
+    uint32_t n = p->len * (uint32_t)p->channels;
+    for (uint32_t i = 0; i < n; i++) {
+        int v = p->vol[p->channels == 1 ? 0 : (int)(i & 1)];
+        p->mix[i] = (int16_t)(((int32_t)buf[i] * v) >> 15);
+    }
+    uint32_t bytes = n * sizeof(int16_t);
+    p_SDL_QueueAudio(p->dev, p->mix, bytes);
+    /* Block while more than four device buffers (4096 frames, about 85 ms)
+     * wait, like the Vita's blocking output. SDL pads with silence when
+     * a device buffer can't be filled, and the game's sound thread can
+     * miss its turn for a while on a slow frame, so keep a good margin. */
+    const uint32_t per = (4096 + p->len - 1) / p->len;
+    const uint32_t keep = bytes * (per > 2 ? per : 2);
+    struct timespec ts = {0, 1000000};
+    while (p_SDL_GetQueuedAudioSize(p->dev) > keep)
+        nanosleep(&ts, NULL);
+    return 0;
+}
+
+/* flag bit 0: left (or mono), bit 1: right. */
+static int hle_sceAudioOutSetVolume(int id, int flag, const int *vol)
+{
+    Port *p = get_port(id);
+    if (!p)
+        return (int)AUDIO_ERROR_INVALID_PORT;
+    if (!vol)
+        return 0;
+    for (int c = 0; c < 2; c++)
+        if (flag & (1 << c)) {
+            int v = vol[c];
+            p->vol[c] = v < 0 ? 0 : v > AUDIO_VOLUME_MAX ? AUDIO_VOLUME_MAX : v;
+        }
+    return 0;
+}
+
+static int hle_sceAudioOutSetConfig(int id, int len, int freq, int mode)
+{
+    pthread_mutex_lock(&g_lock);
+    Port *p = get_port(id);
+    if (!p) {
+        pthread_mutex_unlock(&g_lock);
+        return (int)AUDIO_ERROR_INVALID_PORT;
+    }
+    int changed = 0;
+    if (len > 0 && (uint32_t)len != p->len) {
+        p->len = (uint32_t)len;
+        changed = 1;
+    }
+    if (freq > 0 && (uint32_t)freq != p->freq) {
+        p->freq = (uint32_t)freq;
+        changed = 1;
+    }
+    if (mode >= 0 && (mode == AUDIO_MODE_MONO ? 1 : 2) != p->channels) {
+        p->channels = mode == AUDIO_MODE_MONO ? 1 : 2;
+        changed = 1;
+    }
+    if (changed) {
+        free(p->mix);
+        p->mix = malloc((size_t)p->len * (size_t)p->channels * sizeof(int16_t));
+        close_device(p);
+        open_device(p, id);
+    }
+    pthread_mutex_unlock(&g_lock);
+    return 0;
+}
+
+/* type 0: len, 1: freq, 2: mode. */
+static int hle_sceAudioOutGetConfig(int id, int type)
+{
+    Port *p = get_port(id);
+    if (!p)
+        return (int)AUDIO_ERROR_INVALID_PORT;
+    switch (type) {
+    case 0: return (int)p->len;
+    case 1: return (int)p->freq;
+    case 2: return p->channels == 1 ? AUDIO_MODE_MONO : 1;
+    default: return (int)AUDIO_ERROR_INVALID_SIZE;
+    }
+}
+
+static int hle_sceAudioOutGetRestSample(int id)
+{
+    Port *p = get_port(id);
+    if (!p)
+        return (int)AUDIO_ERROR_INVALID_PORT;
+    if (!p->dev)
+        return 0;
+    return (int)(p_SDL_GetQueuedAudioSize(p->dev) / ((uint32_t)p->channels * sizeof(int16_t)));
+}
+
+/* Every port type is available. */
+static int hle_sceAudioOutGetAdopt(int type) { return 1; }
+
+static int hle_ok(void) { return 0; }
+
+const HleNamed hle_audio_table[] = {
+    HLE("SceAudio", sceAudioOutOpenPort),
+    HLE("SceAudio", sceAudioOutReleasePort),
+    HLE("SceAudio", sceAudioOutOutput),
+    HLE("SceAudio", sceAudioOutSetVolume),
+    HLE("SceAudio", sceAudioOutSetConfig),
+    HLE("SceAudio", sceAudioOutGetConfig),
+    HLE("SceAudio", sceAudioOutGetRestSample),
+    HLE("SceAudio", sceAudioOutGetAdopt),
+    HLE_AS("SceAudio", "sceAudioOutSetAlcMode", hle_ok),
+};
+const unsigned hle_audio_count = sizeof(hle_audio_table) / sizeof(hle_audio_table[0]);

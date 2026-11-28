@@ -1,0 +1,44 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Install toolchains
+        run: |
+          sudo dpkg --add-architecture armhf
+          sudo sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources
+          printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: noble noble-updates\nComponents: main universe\nArchitectures: armhf\n' | sudo tee /etc/apt/sources.list.d/ports-armhf.sources
+          sudo apt-get update
+          sudo apt-get install -y cmake zlib1g-dev gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf zlib1g-dev:armhf libsdl2-dev:armhf libgles-dev:armhf libfreetype-dev:armhf qemu-user python3
+      - name: Build host tools
+        run: cmake -S . -B build && cmake --build build -j
+      - name: Shader translator test
+        run: ctest --test-dir build -R gxpconv --output-on-failure
+      - name: Build armhf runtime
+        run: cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake && cmake --build build-armhf -j
+      - name: Synthetic test under qemu-arm
+        run: |
+          mkdir -p build-mix && cp build/vita-inspect build-armhf/dcrt build-mix/
+          BUILD_DIR=build-mix sh tests/run_synthetic.sh
+  renderer:
+    # The GXM renderer against Mesa's software OpenGL ES 3.1 (llvmpipe).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake zlib1g-dev libsdl2-dev libgles-dev libfreetype-dev libgl1-mesa-dri xvfb
+      - name: Build
+        run: cmake -S . -B build -DDCRT_GXM_TEST=ON && cmake --build build -j
+      - name: Renderer test
+        run: xvfb-run -a -s "-screen 0 1024x768x24" ctest --test-dir build -R gxm --output-on-failure

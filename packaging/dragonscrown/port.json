@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "name": "dragonscrown.zip",
+  "items": [
+    "Dragons Crown.sh",
+    "dragonscrown"
+  ],
+  "items_opt": [],
+  "attr": {
+    "title": "Dragon's Crown",
+    "porter": [
+      "AeolusUX"
+    ],
+    "desc": "Dragon's Crown is a 2D side-scrolling action RPG. Choose one of six heroes and fight through hand-drawn dungeons. This runs the PS Vita version natively.",
+    "desc_md": null,
+    "inst": "Requires your own decrypted PS Vita copy of Dragon's Crown (PCSE00019). Copy the game folder's contents (eboot.bin, sce_sys and the data folders) into \"dragonscrown/gamedata\".",
+    "inst_md": null,
+    "genres": [
+      "action",
+      "rpg"
+    ],
+    "image": null,
+    "rtr": false,
+    "exp": true,
+    "runtime": null,
+    "reqs": [],
+    "arch": [
+      "armhf"
+    ]
+  }
+}

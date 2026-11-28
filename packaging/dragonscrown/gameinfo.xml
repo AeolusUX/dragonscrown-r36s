@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gameList>
+  <game>
+    <path>./Dragons Crown.sh</path>
+    <name>Dragon's Crown</name>
+    <desc>Dragon's Crown is a 2D side-scrolling action RPG. Choose one of six heroes and fight through hand-drawn dungeons. This runs the PS Vita version natively.</desc>
+    <releasedate>20130801T000000</releasedate>
+    <developer>Vanillaware</developer>
+    <publisher>Atlus</publisher>
+    <genre>Action RPG</genre>
+    <image>./dragonscrown/cover.png</image>
+  </game>
+</gameList>

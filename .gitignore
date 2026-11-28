@@ -1,0 +1,16 @@
+build*/
+# Never commit game material: executables, modules, archives, licenses, dumps.
+*.bin
+*.self
+*.suprx
+*.elf
+*.CPK
+*.cpk
+*.pkg
+*.vpk
+*.rif
+gamedata/
+sce_sys/
+sce_pfs/
+sce_module/
+shadercache/
