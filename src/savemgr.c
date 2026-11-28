@@ -703,8 +703,14 @@ void savemgr_init(void)
     if (!backups_on())
         return;
     pthread_mutex_lock(&g_mu);
-    char why[128];
-    import_locked(why, sizeof(why));
+    /* save-import is imported only from the title menu (Import Save), so
+     * the player decides; a startup import would always run first, since
+     * files are copied in while the game is closed. */
+    char imp[1100];
+    sibling("save-import", imp, sizeof(imp));
+    mkdir(imp, 0755);
+    if (count_files(imp, 0))
+        fprintf(stderr, "[dcrt] save: save-import holds files; choose Import Save on the title menu to import them\n");
     const int v = verify_locked();
     if (v == 0) {
         /* Changed outside the game (edited, copied, or damaged): keep a copy

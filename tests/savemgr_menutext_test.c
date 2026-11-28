@@ -128,7 +128,10 @@ static void test_savemgr(const char *root)
     put(q, "slot");
     snprintf(q, sizeof(q), "%s/SAVE0.DAT", sub);
     put(q, "imported");
-    savemgr_init();
+    savemgr_init(); /* only notes it */
+    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "changed outside"));
+    char why[128];
+    CHECK(savemgr_import_now(why, sizeof(why)) == 1);
     CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "imported"));
     CHECK(count_prefix(backups, "before-import-") == 1);
     CHECK(count_prefix(backups, "imported-") == 1);
@@ -151,7 +154,6 @@ static void test_savemgr(const char *root)
     }
     snprintf(q, sizeof(q), "%s/SAVE0.DAT", sub);
     put(q, "from vita");
-    char why[128];
     CHECK(savemgr_import_now(why, sizeof(why)) == 1);
     CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "from vita"));
     snprintf(q, sizeof(q), "%s/sce_sys/dcrt_slot0", g_save);
@@ -199,7 +201,7 @@ static void test_savemgr(const char *root)
     /* Something that isn't a dcrt save is left alone. */
     snprintf(q, sizeof(q), "%s/notes.txt", imp);
     put(q, "x");
-    savemgr_init();
+    CHECK(savemgr_import_now(why, sizeof(why)) == -1);
     CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strncmp(buf, "zippedzipped", 12));
     CHECK(access(q, F_OK) == 0);
 }

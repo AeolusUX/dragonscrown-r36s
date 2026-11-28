@@ -8,7 +8,7 @@ Needs OpenGL ES 3.1. Saves go to `dragonscrown/save`.
 
 The title menu's PlayStation Store entry is now **Exit Game**: choose it and answer YES to return to the launcher.
 
-Saves are backed up to `dragonscrown/save-backups` before the game saves (last 10 kept), and on demand with Select + L1 + R1. To restore or import a save (a backup folder, or a decrypted PS Vita save), copy it into `dragonscrown/save-import`, then pick Import Save on the title menu or just start the game; the current save is backed up first.
+Saves are backed up to `dragonscrown/save-backups` before the game saves (last 10 kept), and on demand with Select + L1 + R1. To restore or import a save (a backup folder, or a decrypted PS Vita save), copy it into `dragonscrown/save-import`, then pick Import Save on the title menu; the current save is backed up first.
 
 ## Controls
 

@@ -9,9 +9,9 @@
  *   save-backups/before-overwrite-.../    before a save slot is overwritten
  *   save-backups/before-import-.../       before an import replaces the save
  *   save-import/                          put a save, a backup folder or a
- *                                         decrypted PS Vita save here; it is
- *                                         imported on the next start or with
- *                                         the title menu's Import Save
+ *                                         decrypted PS Vita save (folder or
+ *                                         zip) here, then choose Import Save
+ *                                         on the title menu
  * DCRT_SAVE_BACKUPS=0 turns the backups off.
  */
 #ifndef DC_SAVEMGR_H
@@ -24,8 +24,8 @@
 extern "C" {
 #endif
 
-/* At startup, before the game runs: imports save-import/ if it holds a save,
- * then checks the save against its manifest and logs the result. */
+/* At startup, before the game runs: checks the save against its manifest
+ * and logs the result (save-import/ is only imported from the menu). */
 void savemgr_init(void);
 
 /* Before the game changes its save. overwrite_slot >= 0 when an existing
@@ -44,7 +44,7 @@ int savemgr_write_file(const char *path, const void *buf, size_t size, int64_t o
  * The name of the folder made goes to name (may be NULL). */
 int savemgr_backup(const char *kind, char *name, size_t len);
 
-/* Title menu "Import Save": imports save-import/ now, as at startup (the
+/* Title menu "Import Save": imports save-import/ now (the
  * current save is backed up first). 1 imported, 0 save-import is empty,
  * -1 not imported; why gets a short reason. The game should be restarted
  * afterwards, since it may hold the old save in memory. */
