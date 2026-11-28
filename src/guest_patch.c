@@ -43,7 +43,7 @@ int guest_hook_thumb(uint32_t addr, const uint8_t expect[8], void *fn)
  *   Download Save Data  -> Import Save   imports save-import/ (a backup or a
  *                                        PS Vita save), then quits so the
  *                                        game starts again with it
- * (Upload Save Data is left as it is.)
+ *   Upload Save Data    hidden (hide_upload_row)
  * Each row has a handler in the game that runs every game tick from the
  * moment the row is chosen, through its confirmation, until shortly after
  * YES, and only for that row. After YES the game starts its network check
@@ -237,6 +237,61 @@ static void install_save_rows(uint32_t base, uint32_t size)
         munmap(page, 4096);
 }
 
+/* Writes n bytes at addr in the game's code. Checks nothing. */
+static int poke(uint32_t addr, const uint8_t *bytes, size_t n)
+{
+    uint8_t *p = (uint8_t *)(uintptr_t)addr;
+    uint8_t *page = (uint8_t *)((uintptr_t)p & ~(uintptr_t)4095);
+    const size_t len = (size_t)(p + n - page + 4095) & ~(size_t)4095;
+    if (mprotect(page, len, PROT_READ | PROT_WRITE | PROT_EXEC))
+        return -1;
+    memcpy(p, bytes, n);
+    mprotect(page, len, PROT_READ | PROT_EXEC);
+    __builtin___clear_cache((char *)p, (char *)p + n);
+    return 0;
+}
+
+/* Hides Upload Save Data, the second title menu row (PSN cross-save, which
+ * can't work here). The menu adds its rows one by one at startup and the
+ * list takes its row count from them, so the cursor follows. The tables
+ * that map the cursor row to the menu state and to the help text are
+ * shifted up by one to match. Every place is checked first, and nothing
+ * is changed unless all of them hold the expected bytes.
+ * DCRT_HIDE_UPLOAD=0 keeps the row; DCRT_HIDE_UPLOAD=keep6 hides it but
+ * leaves the row layout vector at 6 entries. */
+static void hide_upload_row(void)
+{
+    const char *v = getenv("DCRT_HIDE_UPLOAD");
+    if (v && !strcmp(v, "0"))
+        return;
+    static const struct {
+        uint32_t addr;
+        uint8_t n, from[12], to[12];
+    } k[] = {
+        /* bl 0x813057cc (add the "Upload Save Data" label) -> two nops */
+        {0x812f7888, 4, {0x0d, 0xf0, 0xa0, 0xff}, {0x00, 0xbf, 0x00, 0xbf}},
+        /* movs r1, #6 -> #5: the per-row vector */
+        {0x812f78be, 2, {0x06, 0x21}, {0x05, 0x21}},
+        /* row -> menu state: 2,3,4,5,6,8 -> 2,4,5,6,8 */
+        {0x812fa32a, 12, {0x11, 0, 0x1a, 0, 0x23, 0, 0x2c, 0, 0x35, 0, 0x3e, 0},
+         {0x11, 0, 0x23, 0, 0x2c, 0, 0x35, 0, 0x3e, 0, 0x3e, 0}},
+        /* row -> help text: 354,355,356,357,358,360 -> 354,356,357,358,360 */
+        {0x812fa3da, 12, {0x06, 0, 0x09, 0, 0x0c, 0, 0x0f, 0, 0x12, 0, 0x15, 0},
+         {0x06, 0, 0x0c, 0, 0x0f, 0, 0x12, 0, 0x15, 0, 0x15, 0}},
+    };
+    const unsigned n = sizeof(k) / sizeof(k[0]);
+    const int keep6 = v && !strcmp(v, "keep6");
+    for (unsigned i = 0; i < n; i++)
+        if (memcmp((void *)(uintptr_t)k[i].addr, k[i].from, k[i].n)) {
+            fprintf(stderr, "[dcrt] patch %#x: unexpected code, Upload Save Data left in the menu\n", k[i].addr);
+            return;
+        }
+    for (unsigned i = 0; i < n; i++)
+        if (!(keep6 && k[i].addr == 0x812f78be) && poke(k[i].addr, k[i].to, k[i].n))
+            fprintf(stderr, "[dcrt] patch %#x: could not write\n", k[i].addr);
+    fprintf(stderr, "[dcrt] title menu: Upload Save Data hidden%s\n", keep6 ? " (row vector kept at 6)" : "");
+}
+
 int guest_save_rows_active(void)
 {
     return g_save_rows;
@@ -246,9 +301,10 @@ void guest_patch_install(uint32_t base, uint32_t size)
 {
     /* Only in the game itself: another executable (the synthetic test,
      * another build) may not even map these addresses. */
-    if (0x812f839cu < base || 0x812fa4b6u > (uint64_t)base + size)
+    if (0x812f7888u < base || 0x812fa4b6u > (uint64_t)base + size)
         return;
     install_save_rows(base, size);
+    hide_upload_row();
     const char *v = getenv("DCRT_STORE_ROW");
     g_store_row_mode = !v || !*v || !strcmp(v, "confirm") ? ROW_CONFIRM
                        : !strcmp(v, "now")                ? ROW_NOW
