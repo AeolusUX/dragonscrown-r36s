@@ -25,12 +25,36 @@ need your own copy of the game.
   Tested on the GameConsole O30S (RK3326) with dArkOS. Other RK3326 and
   RK3566/RK3562 devices running ArkOS, dArkOS, ROCKNIX or AmberELEC should
   work but are untested.
-- Your own **decrypted** PS Vita Dragon's Crown, USA version **PCSE00019**:
-  the game folder that holds `eboot.bin`, `sce_sys` and the game's data
-  folders. An encrypted copy (straight from the Vita's memory card) will
-  not start.
+- Your own **decrypted** PS Vita Dragon's Crown, USA version **PCSE00019**
+  (see *Preparing your game files* below). An encrypted copy, straight
+  from the Vita's memory card, will not start.
 - A PC with an SD card reader, or another way to copy files to the card.
 - The zip from the latest release on the Releases page of this repository.
+
+### Preparing your game files
+
+You need your own copy of Dragon's Crown (USA, PCSE00019) and a PS Vita
+or PS TV that can run homebrew. This project doesn't provide game files.
+
+The dumping methods are described in the
+[Vita3K Quickstart](https://vita3k.org/quickstart.html#dumping). For this
+port, use **FAGDec + VitaShell**: VitaShell copies the game folder, and
+FAGDec decrypts the game's SELF files (`eboot.bin` and any modules in
+`sce_module`). Merge FAGDec's output into the copied folder as the
+Quickstart describes, so the decrypted files replace the encrypted ones.
+
+Other dumps on that page aren't the same thing:
+
+- A **NoNpDrm** dump (a zip with a fake license in `sce_sys/package/work.bin`)
+  is for installing the game in Vita3K. Its `eboot.bin` is still
+  encrypted, so it won't start here.
+- **Vita3K** can install and run the game, but don't assume the files it
+  installs (under `ux0/app/PCSE00019` in its `vita_fs` folder) are a
+  complete decrypted copy. Use the FAGDec folder.
+
+The finished folder is named `PCSE00019` and has `eboot.bin` and `sce_sys`
+at its top, next to the game's data folders. Keep everything in it, with
+the same folder names and layout.
 
 ### Steps
 
@@ -45,20 +69,25 @@ need your own copy of the game.
      Dragons Crown.sh
      dragonscrown/
        dcrt
-       gamedata/
        licenses/
        README.md
        ...
    ```
    Don't unzip it into a subfolder of its own (no `ports/dragonscrown-.../`).
-4. **Copy the game in.** Copy everything *inside* your PCSE00019 folder into
-   `ports/dragonscrown/gamedata`, so that this file exists:
+4. **Copy the game in.** Open `ports/dragonscrown/gamedata` (on ArkOS and
+   dArkOS: `EASYROMS/ports/dragonscrown/gamedata`) and make the `gamedata`
+   folder if it isn't there yet. Copy everything *inside* your decrypted
+   PCSE00019 folder into it, so that you have:
    ```
-   ports/dragonscrown/gamedata/eboot.bin
+   ports/dragonscrown/gamedata/
+     eboot.bin
+     sce_sys/
+     ...the game's other files and folders
    ```
-   Not `gamedata/PCSE00019/eboot.bin`. Delete the `README.txt` placeholder
-   in `gamedata` if you like.
-5. **Put the card back and start the handheld.** If the game doesn't show
+   Not `gamedata/PCSE00019/eboot.bin`: the port doesn't use a PCSE00019
+   folder level.
+5. **Eject the card safely** in your PC, then put it back in the handheld
+   and start it. If the game doesn't show
    up under Ports, refresh the games list (on ArkOS/dArkOS: Start, then
    Game Settings, then Update Gamelists) or restart EmulationStation.
 6. **Start "Dragons Crown" from Ports.** The first start takes longer while
@@ -119,7 +148,10 @@ Your `gamedata`, `save` and `settings.txt` are kept.
 
 - **Back to the menu straight away:** open `ports/dragonscrown/log.txt`.
   "gamedata/eboot.bin not found" means step 4 put the files in the wrong
-  place. An OpenGL ES error means the device's GPU driver isn't supported.
+  place. "segment ... is encrypted; decrypt the game first" means
+  `eboot.bin` is still encrypted (for example from a NoNpDrm dump): copy
+  in the FAGDec-decrypted files. An OpenGL ES error means the device's GPU
+  driver isn't supported.
 - **Anything else** (crash, wrong picture, slowdown): quit with Select +
   Start if you can, then attach `ports/dragonscrown/log.txt` to a GitHub
   issue and say which part of the game you were in. The log contains no
