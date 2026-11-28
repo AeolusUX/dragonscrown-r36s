@@ -559,11 +559,15 @@ GLenum color_internal_format(uint32_t color_format) {
     }
 }
 
+void forget_texture_params(GLuint tex);
+
 void delete_surface(Surface &s) {
     if (s.fbo)
         glDeleteFramebuffers(1, &s.fbo);
-    if (s.texture)
+    if (s.texture) {
+        forget_texture_params(s.texture);
         glDeleteTextures(1, &s.texture);
+    }
     if (s.depth)
         glDeleteRenderbuffers(1, &s.depth);
     s.fbo = s.texture = s.depth = 0;
@@ -722,8 +726,10 @@ void texture_evict() {
     for (auto it = g_textures.begin(); it != g_textures.end();) {
         TextureEntry &e = it->second;
         if (!e.async_pending && g_frame - e.used_frame > age) {
-            if (e.texture)
+            if (e.texture) {
+                forget_texture_params(e.texture);
                 glDeleteTextures(1, &e.texture);
+            }
             it = g_textures.erase(it);
             g_tex_evicted++;
         } else {
@@ -771,6 +777,37 @@ uint64_t texture_sample_hash(const uint8_t *p, size_t size) {
 }
 
 // Binds texture unit `unit` to the GL picture of a GXM texture.
+// Sampler and swizzle state last set on each GL texture, so a bind that
+// changes nothing skips the 8 glTexParameteri calls (each one makes the Mali
+// driver rebuild the texture descriptor). Entries go when the texture is
+// deleted, since GL reuses names. DCRT_TEX_PARAM_CACHE=0 sets them always.
+std::unordered_map<GLuint, uint64_t> g_tex_params;
+const bool g_tex_param_cache = !std::getenv("DCRT_TEX_PARAM_CACHE") || env_flag("DCRT_TEX_PARAM_CACHE");
+uint32_t g_tex_param_sets, g_tex_param_skips; // per stats period (TRACE_GXM)
+
+void forget_texture_params(GLuint tex) {
+    g_tex_params.erase(tex);
+}
+
+void apply_texture_params(GLuint tex, const SceGxmTexture &t, SceGxmTextureFormat format, GLenum target, bool swizzle) {
+    const uint64_t key = static_cast<uint64_t>(swizzle ? static_cast<uint32_t>(format) : 0u)
+        | static_cast<uint64_t>(t.uaddr_mode) << 32 | static_cast<uint64_t>(t.vaddr_mode) << 36
+        | static_cast<uint64_t>(t.min_filter) << 40 | static_cast<uint64_t>(t.mag_filter) << 44
+        | static_cast<uint64_t>(swizzle) << 48 | 1ull << 63;
+    if (g_tex_param_cache) {
+        uint64_t &have = g_tex_params[tex];
+        if (have == key) {
+            g_tex_param_skips++;
+            return;
+        }
+        have = key;
+    }
+    g_tex_param_sets++;
+    dcgxm::apply_sampler_state(t, target);
+    if (swizzle)
+        dcgxm::apply_swizzle(format, target);
+}
+
 void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_target) {
     glActiveTexture(GL_TEXTURE0 + unit);
     // DCRT_TEX_DUMMY=1 (debugging): bind a 1x1 white RGBA8 texture instead,
@@ -840,9 +877,7 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
             tex = v.tex;
         }
         glBindTexture(GL_TEXTURE_2D, tex);
-        dcgxm::apply_sampler_state(t, GL_TEXTURE_2D);
-        if (!no_swizzle)
-            dcgxm::apply_swizzle(format, GL_TEXTURE_2D);
+        apply_texture_params(tex, t, format, GL_TEXTURE_2D, !no_swizzle);
         return;
     }
 
@@ -858,9 +893,7 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
     const GLenum target = dcgxm::texture_target(t);
     if (e.async_pending && e.texture) {
         glBindTexture(e.target, e.texture);
-        dcgxm::apply_sampler_state(t, e.target);
-        if (!no_swizzle)
-            dcgxm::apply_swizzle(format, e.target);
+        apply_texture_params(e.texture, t, format, e.target, !no_swizzle);
         return;
     }
     bool upload = false;
@@ -949,9 +982,7 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
             }
         }
     }
-    dcgxm::apply_sampler_state(t, e.target);
-    if (!no_swizzle)
-        dcgxm::apply_swizzle(format, e.target);
+    apply_texture_params(e.texture, t, format, e.target, !no_swizzle);
 }
 
 // Uploads the textures the worker has decoded (GL thread, at scene start).
@@ -3711,6 +3742,9 @@ static int hle_sceGxmDisplayQueueAddEntry(void *old_buffer, void *new_buffer, co
             GXM_LOG("frame %u texture checks: %.0f KB full hashes + %.0f KB samples a frame\n", g_frame,
                 g_hash_full_bytes / 60.0 / 1024, g_hash_sample_bytes / 60.0 / 1024);
             g_hash_full_bytes = g_hash_sample_bytes = 0;
+            GXM_LOG("frame %u texture params: %.1f set, %.1f skipped a frame\n", g_frame,
+                g_tex_param_sets / 60.0, g_tex_param_skips / 60.0);
+            g_tex_param_sets = g_tex_param_skips = 0;
             GXM_LOG("frame %u draw detail: batch flush pack %.1f, buffer upload %.1f, setup %.1f, glDrawElements %.1f;"
                     " single draws uniforms %.1f, glDrawElements %.1f; batch keys %.1f ms/frame\n",
                 g_frame, g_prof[PROF_F_PACK] * f, g_prof[PROF_F_UPLOAD] * f, g_prof[PROF_F_SETUP] * f,
