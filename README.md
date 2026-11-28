@@ -251,6 +251,14 @@ BUILD_DIR=build-mix sh tests/run_synthetic.sh
 5. Device tuning and PortMaster packaging (in progress: gameplay speed)
 6. Public release
 
+## AI assistance
+
+This port was developed with the help of Claude, Anthropic's AI assistant.
+I had extra usage available this week and used it to start the project:
+Claude wrote much of the code and documentation, and ran the builds and
+on-device tests, under my direction. I review the changes and test them on
+my own hardware. Bug reports are welcome, as for any other project.
+
 ## License
 
 GPL-2.0-or-later (see `LICENSE`), so code from Vita3K (GPL-2.0-or-later) can
