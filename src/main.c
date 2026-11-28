@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "savemgr.h"
+#include "guest_patch.h"
 #include "hle.h"
 #include "loader.h"
 #include "vita_elf.h"
@@ -337,6 +338,7 @@ int main(int argc, char **argv)
            lm.vars_missing);
     if (!run)
         return 0;
+    guest_patch_install();
     savemgr_init(); /* import from save-import/, check the save */
     printf("[dcrt] calling module_start at %#x\n", m.module_start);
     fflush(stdout);

@@ -40,3 +40,24 @@ dc_trace_trampoline:
     bx      r12
     .size dc_trace_trampoline, .-dc_trace_trampoline
     .section .note.GNU-stack,"",%progbits
+
+/* Entry hook for the title menu's Store row handler (guest 0x812f839c, see
+ * guest_patch.c). Logs or acts through dc_store_row_hit(regs), regs = r0-r3
+ * r12 lr, then replays the 8 bytes the patch replaced (Thumb push.w
+ * {r4-r10,lr}; adds r7,r0,#0; mov r8,r1) and continues at 0x812f83a4 in
+ * Thumb state. */
+    .text
+    .arm
+    .global dc_store_row_tramp
+    .type dc_store_row_tramp, %function
+dc_store_row_tramp:
+    push    {r0-r3, r12, lr}
+    mov     r0, sp
+    bl      dc_store_row_hit
+    pop     {r0-r3, r12, lr}
+    push    {r4-r10, lr}
+    adds    r7, r0, #0
+    mov     r8, r1
+    ldr     pc, =0x812f83a5
+    .ltorg
+    .size dc_store_row_tramp, .-dc_store_row_tramp
