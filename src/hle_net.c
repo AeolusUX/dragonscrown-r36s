@@ -5,11 +5,13 @@
  * PSN, so the game skips online features. Trophy unlocks are accepted and
  * ignored for now.
  */
+#define _GNU_SOURCE
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/uio.h>
 
 #include "hle.h"
 #include "osk.h"
@@ -283,6 +285,43 @@ static int hle_sceAppUtilStoreBrowse(const void *param)
     (void)param;
 }
 
+/* sceNetCheckDialogInit: the network check the title menu runs before the
+ * store (and before uploading or downloading a save). DCRT_TRACE_NETCHECK=1
+ * logs the game code addresses found on the stack above this call, to tell
+ * the store path from the others. */
+static int hle_sceNetCheckDialogInit(const void *param)
+{
+    (void)param;
+    if (getenv("DCRT_TRACE_NETCHECK")) {
+        uint32_t marker;
+        static uint32_t words[2048];
+        /* Read through process_vm_readv: past the top of the stack is a
+         * failed read, not a crash. Read page by page. */
+        unsigned got = 0;
+        uintptr_t at = (uintptr_t)&marker;
+        while (got < 2048) {
+            const uintptr_t page_end = (at | 4095u) + 1;
+            unsigned want = (unsigned)((page_end - at) / 4);
+            if (want > 2048 - got)
+                want = 2048 - got;
+            struct iovec l = {words + got, want * 4}, r = {(void *)at, want * 4};
+            if (process_vm_readv(getpid(), &l, 1, &r, 1, 0) != (ssize_t)(want * 4))
+                break;
+            got += want;
+            at += want * 4;
+        }
+        char line[2048];
+        int n = snprintf(line, sizeof(line), "[dcrt] netcheck stack:");
+        for (unsigned i = 0; i < got && n < (int)sizeof(line) - 24; i++) {
+            const uint32_t w = words[i];
+            if (w >= 0x81000000u && w < 0x81709000u)
+                n += snprintf(line + n, sizeof(line) - n, " +%#x:%08x", i * 4, w);
+        }
+        fprintf(stderr, "%s\n", line);
+    }
+    return 0;
+}
+
 const HleNamed hle_net_table[] = {
     HLE_AS("SceNet", "sceNetInit", hle_ok),
     HLE_AS("SceNet", "sceNetTerm", hle_ok),
@@ -319,7 +358,7 @@ const HleNamed hle_net_table[] = {
     HLE_AS("SceCommonDialog", "sceNpTrophySetupDialogGetStatus", hle_dialog_finished),
     HLE("SceCommonDialog", sceNpTrophySetupDialogGetResult),
     HLE_AS("SceCommonDialog", "sceNpTrophySetupDialogTerm", hle_ok),
-    HLE_AS("SceCommonDialog", "sceNetCheckDialogInit", hle_ok),
+    HLE("SceCommonDialog", sceNetCheckDialogInit),
     HLE_AS("SceCommonDialog", "sceNetCheckDialogGetStatus", hle_dialog_finished),
     HLE("SceCommonDialog", sceNetCheckDialogGetResult),
     HLE_AS("SceCommonDialog", "sceNetCheckDialogTerm", hle_ok),
