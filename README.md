@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo.png" alt="DCRT: Dragon's Crown Vita Runtime" width="600">
+</p>
+
 # dcrt: Dragon's Crown Vita runtime for Linux handhelds
 
 A native runtime that loads the PS Vita version of Dragon's Crown
