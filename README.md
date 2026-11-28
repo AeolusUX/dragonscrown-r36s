@@ -107,8 +107,6 @@ GameConsole O30S (RK3326, Mali-G31, 1 GB RAM, dArkOS):
 - [x] PortMaster launcher, settings file, and a log with an fps/RAM summary.
 - [ ] Speed: gameplay runs at about 15-16 fps on the O30S (intro and menus
       are faster). Cutting the renderer's own per-draw cost is in progress.
-- [ ] On-device decryption, so players can use the game as copied from
-      their Vita plus their `work.bin`. For now a decrypted copy is needed.
 - [ ] Wider device testing (other RK3326/RK3566 handhelds and firmwares).
 - [ ] Touch controls are not available (no touch screen).
 
@@ -180,7 +178,7 @@ BUILD_DIR=build-mix sh tests/run_synthetic.sh
 3. Graphics: GXM on GLES, GXP shaders through Vita3K's recompiler (done)
 4. Audio (NGS with ATRAC9 voices), input, video, fonts (ScePvf) (done)
 5. Device tuning and PortMaster packaging (in progress: gameplay speed)
-6. On-device decryption, then a public release
+6. Public release
 
 ## License
 
