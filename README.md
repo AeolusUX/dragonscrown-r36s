@@ -1,7 +1,7 @@
 # dcrt: Dragon's Crown Vita runtime for Linux handhelds
 
 A native runtime that loads the PS Vita version of Dragon's Crown
-(PCSE00019, USA) on 32-bit ARM Linux handhelds such as the R36S, and runs its
+(PCSE00019, USA) on 32-bit ARM Linux handhelds (tested on the GameConsole O30S), and runs its
 original ARMv7 code directly. Vita system calls are replaced by our own
 implementations on SDL2 and OpenGL ES.
 
@@ -89,19 +89,24 @@ Your `gamedata`, `save` and `settings.txt` are kept.
 
 ## Status
 
-Phase 1 of the roadmap (loader skeleton):
+Pre-release. The game is **playable from start to finish of a stage** on the
+GameConsole O30S (RK3326, Mali-G31, 1 GB RAM, dArkOS):
 
-- [x] Reads Vita executables: plain ELF, or SELF with unencrypted (optionally
-      zlib-compressed) segments.
-- [x] Parses module info and the import tables, and names every import with
-      the vitasdk NID database. On the USA game this gives 400 imports from
-      37 libraries, all named.
-- [x] Maps a fixed-address executable (`eboot.bin`) at its Vita addresses
-      and rewrites each import stub. Imports with a native implementation are
-      bound directly; the rest go to a logging stub that returns 0.
-- [ ] Run the real `eboot.bin` on a device to its first graphics call.
-- [ ] Load relocatable modules (`.suprx`), needed for the game's own libc,
-      libfios2 and libult.
+- [x] Loader: maps `eboot.bin` and the game's modules, binds all 400 system
+      imports to native code.
+- [x] Core system: threads, memory, file IO (Fios2), saves and save slots.
+- [x] Graphics: GXM on OpenGL ES 3.1, GXP shaders through Vita3K's
+      recompiler, a shader cache, batched draws, background texture decoding.
+- [x] Sound: NGS mixer with ATRAC9 voices (LibAtrac9).
+- [x] Input with the Vita's button layout, fonts (ScePvf on FreeType), an
+      on-screen keyboard for naming save slots.
+- [x] PortMaster launcher, settings file, and a log with an fps/RAM summary.
+- [ ] Speed: gameplay runs at about 15-16 fps on the O30S (intro and menus
+      are faster). Cutting the renderer's own per-draw cost is in progress.
+- [ ] On-device decryption, so players can use the game as copied from
+      their Vita plus their `work.bin`. For now a decrypted copy is needed.
+- [ ] Wider device testing (other RK3326/RK3566 handhelds and firmwares).
+- [ ] Touch controls are not available (no touch screen).
 
 ## Build
 
@@ -120,9 +125,9 @@ cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake
 cmake --build build-armhf
 ```
 
-Run on the device: `./dcrt eboot.bin` maps and reports; `./dcrt --run
-eboot.bin` calls `module_start` and logs each system call it reaches.
-`DCRT_STRICT=1` stops at the first unimplemented call.
+Run on the device: `./dcrt --run eboot.bin` starts the game (the PortMaster
+launcher in `packaging/` sets the paths); `./dcrt eboot.bin` only maps it
+and reports. `tools/make_release.sh <dcrt> <zip>` builds the pre-release zip.
 
 ## Tests
 
@@ -146,19 +151,19 @@ BUILD_DIR=build-mix sh tests/run_synthetic.sh
 - **Address space.** The executable is fixed at `0x81000000`. The loader uses
   `MAP_FIXED_NOREPLACE` and refuses to run if the kernel places it
   elsewhere (kernels before 4.17 treat the flag as a hint).
-- **Known risk: thread-local storage.** Vita code reads its TLS pointer from
-  `TPIDRURO`, which Linux uses for glibc's thread pointer. Phase 2 has to
-  give game threads their own TLS block, either by running them on threads
-  whose TLS area matches the Vita layout or by patching those reads.
+- **Thread-local storage.** Vita code can read a TLS pointer from
+  `TPIDRURO`, which Linux uses for glibc's thread pointer. Dragon's Crown
+  runs without special handling for it so far; another game might need its
+  own TLS block per thread.
 
 ## Roadmap
 
-1. Loader skeleton (this phase)
-2. Core HLE: kernel, threads, memory, file IO, Fios2, relocatable modules
-3. Graphics: GXM on GLES, GXP shaders through Vita3K's recompiler
-4. Audio (NGS with ATRAC9 voices), input, video, fonts (ScePvf)
-5. Device tuning and PortMaster packaging
-6. Release
+1. Loader skeleton (done)
+2. Core HLE: kernel, threads, memory, file IO, Fios2, relocatable modules (done)
+3. Graphics: GXM on GLES, GXP shaders through Vita3K's recompiler (done)
+4. Audio (NGS with ATRAC9 voices), input, video, fonts (ScePvf) (done)
+5. Device tuning and PortMaster packaging (in progress: gameplay speed)
+6. On-device decryption, then a public release
 
 ## License
 
