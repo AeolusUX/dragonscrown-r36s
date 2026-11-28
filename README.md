@@ -22,7 +22,7 @@ launcher, licences and these notes. It has no game files.
 3. Copy your own decrypted PS Vita Dragon's Crown (PCSE00019, USA) game
    folder into `ports/dragonscrown/gamedata`, so that
    `ports/dragonscrown/gamedata/eboot.bin` exists (with `sce_sys` and the
-   data folders next to it). About 3 GB of free space is needed.
+   data folders next to it).
 4. Restart EmulationStation (or refresh the games list) and start
    **Dragons Crown** from Ports. The first launch builds a shader cache, so
    it is slower.
