@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <malloc.h>
 #include <unordered_set>
 #include <set>
 #include "gxm.h"
@@ -400,10 +401,11 @@ struct Ring {
     // driver never has to copy a buffer the GPU is still reading (with
     // glBufferSubData, Mali shadow-copies the whole buffer on every call).
     // When the buffer is full its storage is orphaned and writing restarts.
+    static Ring &pack_ring();
     size_t push(const void *data, size_t bytes, size_t alignment) {
         if (mode() == 3 && g_pack_on) {
             if (!g_pack.buffer)
-                g_pack.buffer = take_buffer();
+                g_pack.buffer = pack_ring().take_buffer(); // retired to the same ring
             const size_t at = align(g_pack.data.size(), std::max<size_t>(alignment, 4));
             g_pack.data.resize(at + std::max<size_t>(bytes, 16));
             if (bytes)
@@ -464,6 +466,10 @@ struct Ring {
 };
 
 Ring g_vertex_ring(GL_ARRAY_BUFFER, 8 << 20);
+// The draw pack is retired to the vertex ring, so it must come from there:
+// taken from the index or uniform ring, those rings made a new GL buffer for
+// almost every draw while the vertex ring's free list grew without end.
+Ring &Ring::pack_ring() { return g_vertex_ring; }
 Ring g_index_ring(GL_ELEMENT_ARRAY_BUFFER, 2 << 20);
 Ring g_uniform_ring(GL_UNIFORM_BUFFER, 4 << 20);
 
@@ -560,6 +566,7 @@ GLenum color_internal_format(uint32_t color_format) {
 }
 
 void forget_texture_params(GLuint tex);
+uint32_t g_surface_views; // copies made for surfaces sampled as larger textures
 
 void delete_surface(Surface &s) {
     if (s.fbo)
@@ -852,8 +859,10 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
                 static_cast<uint64_t>(th) * s.gl_height / s.height));
             View &v = view_of[(static_cast<uint64_t>(address) << 24) ^ (static_cast<uint64_t>(tw) << 12) ^ th];
             if (!v.tex || v.w != vw || v.h != vh) {
-                if (!v.tex)
+                if (!v.tex) {
                     glGenTextures(1, &v.tex);
+                    g_surface_views++;
+                }
                 glBindTexture(GL_TEXTURE_2D, v.tex);
                 std::vector<uint8_t> zero(static_cast<size_t>(vw) * vh * 4, 0);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -3598,6 +3607,34 @@ void frame(uint64_t prep, uint64_t present) {
             " %zu textures (%.0f MB), %u evicted, %zu surfaces\n",
             ++m_idx, 1000.0 / avg, m_minwin, m_max, std::max(0.0, avg - prep_ms - pres_ms), prep_ms, pres_ms,
             rss_kb / 1024, avail_kb / 1024, g_textures.size(), tex_mb(), g_tex_evicted, g_surfaces.size());
+        // Where the memory goes, to find growth that isn't textures:
+        // anonymous (heap, game memory) vs file/shared mappings (GPU driver),
+        // the C heap, and the renderer's own pools and caches.
+        {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+            const struct mallinfo mi = mallinfo(); // mallinfo2 needs glibc 2.33; the O30S has older
+#pragma GCC diagnostic pop
+            size_t pooled = 0;
+            for (Ring *r : { &g_vertex_ring, &g_index_ring, &g_uniform_ring }) {
+                pooled += r->free_list.size();
+                for (auto &v : r->in_flight)
+                    pooled += v.size();
+            }
+            size_t async_q;
+            {
+                std::lock_guard<std::mutex> l(g_async.m);
+                async_q = g_async.todo.size() + g_async.done.size();
+            }
+            std::fprintf(stderr,
+                "[dcrt] perf memory %u: anon %ld MB, file %ld MB, shmem %ld MB; heap in use %u MB, free %u MB,"
+                " mmapped %u MB; %zu GL buffers pooled, %zu programs, %zu shader sources, %u surface views,"
+                " %zu async textures queued\n",
+                m_idx, proc_kb("/proc/self/status", "RssAnon:") / 1024, proc_kb("/proc/self/status", "RssFile:") / 1024,
+                proc_kb("/proc/self/status", "RssShmem:") / 1024, static_cast<unsigned>(mi.uordblks) >> 20,
+                static_cast<unsigned>(mi.fordblks) >> 20, static_cast<unsigned>(mi.hblkhd) >> 20, pooled,
+                g_programs.size(), g_shader_src.size(), g_surface_views, async_q);
+        }
         m_frames = 0;
         m_ms = m_max = 0;
         m_minwin = 1e9;
