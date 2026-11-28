@@ -18,7 +18,7 @@ cp "$dcrt" "$tmp/dragonscrown/dcrt"
 cp "$pkg/README.md" "$pkg/port.json" "$pkg/gameinfo.xml" "$tmp/dragonscrown/"
 chmod +x "$tmp/Dragons Crown.sh" "$tmp/dragonscrown/dcrt"
 # Everything allowed in the package.
-bad=$(cd "$tmp" && find . -type f | grep -v -E '^\./(Dragons Crown\.sh|dragonscrown/(dcrt|README\.md|port\.json|gameinfo\.xml|gamedata/README\.txt|licenses/LICENSE\.[a-z0-9-]+\.txt))$' || true)
+bad=$(cd "$tmp" && find . -type f | grep -v -E '^\./(Dragons Crown\.sh|dragonscrown/(dcrt|README\.md|port\.json|gameinfo\.xml|cover\.png|gamedata/README\.txt|licenses/LICENSE\.[a-z0-9-]+\.txt))$' || true)
 if [ -n "$bad" ]; then
   echo "refusing to package unexpected files:" >&2
   echo "$bad" >&2
