@@ -14,5 +14,8 @@ int guest_hook_thumb(uint32_t addr, const uint8_t expect[8], void *fn);
 
 /* Installs the game patches that are switched on (DCRT_STORE_ROW). */
 void guest_patch_install(void);
+/* Called at the game's network check: quits when it follows YES on the
+ * title menu's Exit Game entry. */
+void guest_store_row_netcheck(void);
 
 #endif

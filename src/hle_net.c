@@ -14,6 +14,7 @@
 #include <sys/uio.h>
 
 #include "hle.h"
+#include "guest_patch.h"
 #include "osk.h"
 #include "video.h"
 
@@ -292,6 +293,7 @@ static int hle_sceAppUtilStoreBrowse(const void *param)
 static int hle_sceNetCheckDialogInit(const void *param)
 {
     (void)param;
+    guest_store_row_netcheck();
     if (getenv("DCRT_TRACE_NETCHECK")) {
         uint32_t marker;
         static uint32_t words[2048];

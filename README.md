@@ -69,8 +69,8 @@ need your own copy of the game.
 - Buttons keep the Vita's positions: A = Circle, B = Cross, X = Triangle,
   Y = Square, L1/R1 = L/R, Start and Select as on the Vita. There is no
   touch screen, so touch controls aren't available.
-- **Quit with Select + Start**, or pick **Exit Game** on the title menu
-  (it replaces the PlayStation Store entry). Both save the fps and RAM
+- **Quit with Select + Start**, or pick **Exit Game** on the title menu and
+  answer YES (it replaces the PlayStation Store entry). Both save the fps and RAM
   summary.
 - Saves are in `ports/dragonscrown/save`. See *Save backups* below.
 - `ports/dragonscrown/settings.txt` (made on first start):
