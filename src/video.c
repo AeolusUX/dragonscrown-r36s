@@ -98,6 +98,12 @@ static VideoOverlayHook g_overlay_hook;
  * (while a system dialog is open). */
 static GLuint g_last_tex;
 static uint32_t g_last_w, g_last_h;
+/* A short message at the bottom of the screen (video_toast), shown when no
+ * other overlay is open. g_ov_owner: who last filled the overlay texture
+ * (1 the hook, 2 the toast), so a switch uploads the picture again. */
+static uint8_t *g_toast;
+static int64_t g_toast_until;
+static int g_toast_dirty, g_ov_owner;
 static struct timespec g_last_present;
 static int g_gles3;
 /* The GL context can be current in one thread at a time. Users take it
@@ -370,6 +376,60 @@ static void perf_summary(const char *why)
         dcrt_perf_summary(why);
 }
 
+static int64_t mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+int pvf_ui_text(uint8_t *rgba, int w, int h, int x, int y, int px, const uint16_t *text, int n, uint32_t rgb)
+    __attribute__((weak));
+
+void video_toast(const char *msg)
+{
+    enum { W = VIDEO_OVERLAY_W, H = VIDEO_OVERLAY_H, BW = 640, BH = 52, PX = 24 };
+    uint16_t t[96];
+    int n = 0;
+    for (; msg[n] && n < 95; n++)
+        t[n] = (uint8_t)msg[n];
+    pthread_mutex_lock(&g_lock);
+    if (!g_toast)
+        g_toast = malloc((size_t)W * H * 4);
+    if (g_toast) {
+        memset(g_toast, 0, (size_t)W * H * 4);
+        const int x0 = (W - BW) / 2, y0 = H - BH - 24;
+        for (int y = y0; y < y0 + BH; y++)
+            for (int x = x0; x < x0 + BW; x++) {
+                uint8_t *q = g_toast + ((size_t)y * W + x) * 4;
+                q[0] = q[1] = q[2] = 16;
+                q[3] = 200;
+            }
+        if (pvf_ui_text) {
+            const int tw = pvf_ui_text(NULL, W, H, 0, 0, PX, t, n, 0xFFFFFF);
+            pvf_ui_text(g_toast, W, H, (W - tw) / 2, y0 + (BH + PX * 7 / 10) / 2, PX, t, n, 0xFFFFFF);
+        }
+        g_toast_until = mono_ms() + 3000;
+        g_toast_dirty = 1;
+    }
+    pthread_mutex_unlock(&g_lock);
+    fprintf(stderr, "[dcrt] message: %s\n", msg);
+}
+
+/* Select + L1 + R1 held for a second: back up the save now. */
+int savemgr_backup(const char *kind, char *name, size_t len) __attribute__((weak));
+static void *manual_backup(void *arg)
+{
+    (void)arg;
+    char name[256], msg[300];
+    if (savemgr_backup && !savemgr_backup("manual", name, sizeof(name)))
+        snprintf(msg, sizeof(msg), "Save backed up: %s", name);
+    else
+        snprintf(msg, sizeof(msg), "No save to back up yet");
+    video_toast(msg);
+    return NULL;
+}
+
 static uint8_t axis8(Sint16 v) { return (uint8_t)((v + 32768) >> 8); }
 
 /* Must run with g_lock held. */
@@ -437,6 +497,28 @@ static void pump(void)
         perf_summary("Select+Start");
         fflush(NULL);
         _exit(0);
+    }
+    /* Select + L1 + R1 held for a second makes a manual save backup. The
+     * game doesn't see the three while they are held together. */
+    {
+        static int64_t since;
+        static int fired;
+        const uint32_t combo = B_SELECT | B_L | B_R;
+        if ((b & combo) == combo && !(b & B_START)) {
+            const int64_t now = mono_ms();
+            if (!since)
+                since = now;
+            if (!fired && now - since >= 1000) {
+                fired = 1;
+                pthread_t t;
+                if (!pthread_create(&t, NULL, manual_backup, NULL))
+                    pthread_detach(t);
+            }
+            b &= ~combo;
+        } else {
+            since = 0;
+            fired = 0;
+        }
     }
     /* An open overlay (the on-screen keyboard) takes the controller. */
     if (g_input_hook && g_input_hook(b, s.lx, s.ly)) {
@@ -510,6 +592,17 @@ static void draw_and_swap(GLuint tex, uint32_t width, uint32_t height)
     }
     int dirty = 0;
     const uint8_t *ov = g_overlay_hook ? g_overlay_hook(&dirty) : NULL;
+    int owner = 1;
+    if (!ov && g_toast && mono_ms() < g_toast_until) {
+        ov = g_toast;
+        dirty = g_toast_dirty;
+        g_toast_dirty = 0;
+        owner = 2;
+    }
+    if (ov && owner != g_ov_owner)
+        dirty = 1;
+    if (ov)
+        g_ov_owner = owner;
     if (ov) {
         p_glActiveTexture(GL_TEXTURE0);
         p_glBindTexture(GL_TEXTURE_2D, g_tex_ov);

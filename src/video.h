@@ -57,6 +57,8 @@ void video_set_hooks(VideoInputHook input, VideoOverlayHook overlay);
 /* Shows the last picture again (with overlays) if nothing was presented for
  * ms milliseconds; otherwise only reads the controller. */
 void video_refresh_if_idle(unsigned ms);
+/* Shows a one-line message (ASCII) at the bottom of the screen for 3 s. */
+void video_toast(const char *msg);
 
 #ifdef __cplusplus
 }
