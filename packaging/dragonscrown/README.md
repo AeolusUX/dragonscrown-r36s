@@ -6,6 +6,10 @@ You need your own decrypted copy of the PS Vita game (PCSE00019). Copy its conte
 
 Needs OpenGL ES 3.1. Saves go to `dragonscrown/save`.
 
+The title menu's PlayStation Store entry is now **Exit Game**: it returns to the launcher.
+
+Saves are backed up to `dragonscrown/save-backups` before the game saves (last 10 kept), and on demand with Select + L1 + R1. To restore or import a save, copy a backup folder into `dragonscrown/save-import` and start the game; the current save is backed up first.
+
 ## Controls
 
 The buttons keep the Vita's positions: A is Circle, B is Cross, X is Triangle and Y is Square.
@@ -18,6 +22,7 @@ The buttons keep the Vita's positions: A is Circle, B is Cross, X is Triangle an
 |L1 / R1|L / R|
 |Select / Start|Select / Start|
 |Select + Start|Quit|
+|Select + L1 + R1 (hold 1 s)|Back up the save|
 
 There is no touch screen, so touch controls are not available.
 

@@ -69,12 +69,37 @@ need your own copy of the game.
 - Buttons keep the Vita's positions: A = Circle, B = Cross, X = Triangle,
   Y = Square, L1/R1 = L/R, Start and Select as on the Vita. There is no
   touch screen, so touch controls aren't available.
-- **Quit with Select + Start.** This also saves the fps and RAM summary.
-- Saves are in `ports/dragonscrown/save`. Back this folder up before
-  updating.
+- **Quit with Select + Start**, or pick **Exit Game** on the title menu
+  (it replaces the PlayStation Store entry). Both save the fps and RAM
+  summary.
+- Saves are in `ports/dragonscrown/save`. See *Save backups* below.
 - `ports/dragonscrown/settings.txt` (made on first start):
   `performance=1` (default) renders at a lower resolution for speed;
   `performance=0` is sharper but slower.
+
+### Save backups
+
+The port protects your save on its own:
+
+- Each save is written to a temporary file and then swapped in, so a crash
+  or a flat battery mid-save keeps the previous save.
+- Before the game saves, the save folder is copied to
+  `ports/dragonscrown/save-backups/auto-<date>-<time>` (at most every
+  2 minutes; the last 10 are kept). Overwriting a save slot always makes a
+  `before-overwrite-...` copy first.
+- **Manual backup:** hold **Select + L1 + R1** for a second in the game. A
+  message confirms it (`manual-<date>-<time>`); manual backups are never
+  deleted automatically.
+- At start the save is checked against the last one the game wrote. If it
+  was changed or damaged outside the game, the log says so and a copy is
+  kept as `check-failed-...`.
+
+**Restore or import a save:** copy a backup folder (or its contents, or a
+save folder from another device running this port) into
+`ports/dragonscrown/save-import/`, then start the game. The current save is
+first copied to `before-import-...`, then replaced, and `save-import` is
+emptied. **Export:** every folder in `save-backups` is a complete save;
+copy it off the SD card.
 
 ### Updating
 
