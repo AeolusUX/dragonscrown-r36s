@@ -161,6 +161,20 @@ static void test_savemgr(const char *root)
     }
     CHECK(savemgr_import_now(why, sizeof(why)) == 0); /* emptied */
 
+    /* A save manager's zip export (PCSE00019/ inside, deflated). */
+    snprintf(q, sizeof(q),
+             "python3 -c \"import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]+'/PCSE00019-00000000.zip','w',"
+             "zipfile.ZIP_DEFLATED); z.writestr('PCSE00019/SAVE0.DAT','zipped'*100); "
+             "z.writestr('PCSE00019/sce_sys/param.sfo','x'); z.writestr('../evil','x'); z.close()\" '%s'",
+             imp);
+    CHECK(system(q) == 0);
+    CHECK(savemgr_import_now(why, sizeof(why)) == 1);
+    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strncmp(buf, "zippedzipped", 12));
+    snprintf(q, sizeof(q), "%s/sce_sys/dcrt_slot0", g_save);
+    CHECK(access(q, F_OK) == 0); /* kept from the save it replaced */
+    snprintf(q, sizeof(q), "%s/../evil", imp);
+    CHECK(access(q, F_OK) != 0);
+
     /* An encrypted (unreadable) slot table is refused, the save kept. */
     snprintf(sub, sizeof(sub), "%s/enc", imp);
     mkdir(sub, 0755);
@@ -171,15 +185,22 @@ static void test_savemgr(const char *root)
     snprintf(q, sizeof(q), "%s/SAVE0.DAT", sub);
     put(q, "enc");
     CHECK(savemgr_import_now(why, sizeof(why)) == -1);
-    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "from vita"));
+    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strncmp(buf, "zippedzipped", 12));
     snprintf(q, sizeof(q), "rm -rf '%s'/enc", imp);
+    CHECK(system(q) == 0);
+    /* Same with no slot table but a noise-like SAVE0.DAT. */
+    snprintf(q, sizeof(q), "mkdir -p '%s'/enc2 && head -c 100000 /dev/urandom > '%s'/enc2/SAVE0.DAT", imp, imp);
+    CHECK(system(q) == 0);
+    CHECK(savemgr_import_now(why, sizeof(why)) == -1);
+    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strncmp(buf, "zippedzipped", 12));
+    snprintf(q, sizeof(q), "rm -rf '%s'/enc2", imp);
     CHECK(system(q) == 0);
 
     /* Something that isn't a dcrt save is left alone. */
     snprintf(q, sizeof(q), "%s/notes.txt", imp);
     put(q, "x");
     savemgr_init();
-    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "from vita"));
+    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strncmp(buf, "zippedzipped", 12));
     CHECK(access(q, F_OK) == 0);
 }
 
@@ -196,8 +217,8 @@ static void test_menutext(int filled_table)
     memcpy(s + 8, &header, 4);
     memcpy(s + 0x14, &count, 4);
     uint32_t at = strings;
-    for (unsigned i = 0; i < count && at < size - 64; i++) {
-        char t[64];
+    for (unsigned i = 0; i < count && at < size - 256; i++) {
+        char t[256];
         if (i == 353)
             strcpy(t, "PlayStation$Store");
         else if (i == 360)
@@ -206,6 +227,10 @@ static void test_menutext(int filled_table)
             strcpy(t, "Connect to ##(PSSTORE)?");
         else if (i == 349)
             strcpy(t, "Download Save Data");
+        else if (i == 356)
+            strcpy(t, "You can share save data between ##(PSV) and ##(PS3) systems.\nAfter signing into ##(PSN),\n##(DOWNLOAD) save data from the server.");
+        else if (i == 422)
+            strcpy(t, "In order to share save data between ##(PSV) and ##(PS3),\nyou must choose save data to ##(DOWNLOAD) from the server.\nTo ##(DOWNLOAD), you must be signed in to ##(PSN) with the same online ID as the ##(UPLOAD).");
         else
             snprintf(t, sizeof(t), "s%u", i);
         if (filled_table)
@@ -232,6 +257,8 @@ static void test_menutext(int filled_table)
     CHECK(memmem(s, size, "Exit the game?", 14) != NULL);
     CHECK(memmem(s, size, "Import Save", 11) != NULL);
     CHECK(memmem(s, size, "Download Save Data", 18) == NULL);
+    CHECK(memmem(s, size, "Load a save from the save-import folder.", 40) != NULL);
+    CHECK(memmem(s, size, "Imports the save in the save-import folder.", 43) != NULL);
     /* The number of strings is unchanged. */
     unsigned n = 0;
     for (uint32_t p = strings; p < at; p++)

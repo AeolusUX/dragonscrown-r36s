@@ -13,11 +13,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "hle.h"
+#include "zipread.h"
 
 #define AUTO_KEEP 10        /* automatic backups kept */
 #define AUTO_GAP_S 120      /* at most one automatic backup per 2 minutes */
@@ -476,6 +478,121 @@ static int verify_locked(void)
 
 /* ---- startup: import, then check ---------------------------------------- */
 
+/* An encrypted file looks like noise: almost no zero bytes. A real save is
+ * mostly structured data with plenty of them. Checks SAVE0.DAT's first
+ * 64 KB. */
+static int looks_encrypted(const char *dir)
+{
+    char p[1400];
+    snprintf(p, sizeof(p), "%s/SAVE0.DAT", dir);
+    FILE *f = fopen(p, "rb");
+    if (!f)
+        return 0;
+    static uint8_t b[65536];
+    const size_t n = fread(b, 1, sizeof(b), f);
+    fclose(f);
+    if (n < 4096)
+        return 0;
+    size_t zeros = 0;
+    for (size_t i = 0; i < n; i++)
+        zeros += !b[i];
+    return zeros * 100 < n; /* under 1% zeros; noise has about 0.4% */
+}
+
+/* A save without slot info of its own: keeps the current save's slot
+ * files (the slot only holds the title and date shown in the save list). */
+static int slots_from_current(const char *dir)
+{
+    char from[1100], to[1400];
+    snprintf(from, sizeof(from), "%s/sce_sys", hle_save_dir());
+    DIR *d = opendir(from);
+    if (!d)
+        return 0;
+    snprintf(to, sizeof(to), "%s/sce_sys", dir);
+    mkdir(to, 0755);
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)))
+        if (!strncmp(e->d_name, "dcrt_slot", 9)) {
+            char a[1400], b[1500];
+            snprintf(a, sizeof(a), "%s/%s", from, e->d_name);
+            snprintf(b, sizeof(b), "%s/%s", to, e->d_name);
+            n += !copy_file(a, b);
+        }
+    closedir(d);
+    if (n)
+        fprintf(stderr, "[dcrt] save: no slot table in the import, kept the current save's slot info\n");
+    return n;
+}
+
+/* Unpacks each .zip in dir into dir/<name>-unzipped/, then removes it. */
+static void unzip_imports(const char *dir)
+{
+    DIR *d = opendir(dir);
+    if (!d)
+        return;
+    char zips[16][256];
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) && n < 16) {
+        const size_t l = strlen(e->d_name);
+        if (l > 4 && !strcasecmp(e->d_name + l - 4, ".zip"))
+            snprintf(zips[n++], sizeof(zips[0]), "%s", e->d_name);
+    }
+    closedir(d);
+    for (int i = 0; i < n; i++) {
+        char zip[1400], to[1400];
+        snprintf(zip, sizeof(zip), "%s/%s", dir, zips[i]);
+        snprintf(to, sizeof(to), "%s/%.*s-unzipped", dir, (int)strlen(zips[i]) - 4, zips[i]);
+        remove_tree(to);
+        const int files = zip_extract_all(zip, to);
+        fprintf(stderr, "[dcrt] save: %s: %d files unpacked\n", zips[i], files);
+        if (files > 0)
+            unlink(zip);
+        else
+            remove_tree(to);
+    }
+}
+
+/* A save folder: the port's own (sce_sys/dcrt_slotN), or one copied from a
+ * PS Vita (SAVE0.DAT, with or without sce_sys/sdslot.dat). */
+static int is_save_folder(const char *dir)
+{
+    if (looks_like_save(dir))
+        return 1;
+    char p[1400];
+    snprintf(p, sizeof(p), "%s/SAVE0.DAT", dir);
+    return access(p, F_OK) == 0;
+}
+
+/* Counts the save folders at or below dir (to depth 3); the last found
+ * goes to out. */
+static int find_save(const char *dir, int depth, char *out, size_t len)
+{
+    if (is_save_folder(dir)) {
+        snprintf(out, len, "%s", dir);
+        return 1;
+    }
+    if (depth >= 3)
+        return 0;
+    DIR *d = opendir(dir);
+    if (!d)
+        return 0;
+    int found = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.' || !strcmp(e->d_name, "sce_sys"))
+            continue;
+        char sub[1400];
+        snprintf(sub, sizeof(sub), "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (!stat(sub, &st) && S_ISDIR(st.st_mode))
+            found += find_save(sub, depth + 1, out, len);
+    }
+    closedir(d);
+    return found;
+}
+
 /* 1 imported, 0 nothing to import, -1 not imported; why gets a short reason. */
 static int import_locked(char *why, size_t wlen)
 {
@@ -486,31 +603,19 @@ static int import_locked(char *why, size_t wlen)
         snprintf(why, wlen, "save-import is empty");
         return 0;
     }
-    /* A whole backup folder dropped in (save-import/auto-.../) counts too. */
+    /* Zip archives (a save manager's export) are unpacked first. */
+    unzip_imports(dir);
+    /* The save may be save-import itself or a folder inside it, up to three
+     * levels down (a backup folder, PCSE00019/, savegames/PCSE00019/). */
     char src[1400];
-    snprintf(src, sizeof(src), "%s", dir);
-    if (!looks_like_save(src)) {
-        DIR *d = opendir(dir);
-        struct dirent *e;
-        int found = 0;
-        while (d && (e = readdir(d))) {
-            if (e->d_name[0] == '.')
-                continue;
-            char sub[1400];
-            snprintf(sub, sizeof(sub), "%s/%s", dir, e->d_name);
-            if (looks_like_save(sub)) {
-                snprintf(src, sizeof(src), "%s", sub);
-                found++;
-            }
-        }
-        if (d)
-            closedir(d);
-        if (found != 1) {
-            snprintf(why, wlen, "%s", found ? "more than one save in save-import" : "no save found in save-import");
-            fprintf(stderr, "[dcrt] save: save-import holds no save (%s), left as is\n",
-                    found ? "more than one" : "no sce_sys/dcrt_slot or sce_sys/sdslot.dat; an encrypted Vita save can't be read");
-            return -1;
-        }
+    const int found = find_save(dir, 0, src, sizeof(src));
+    if (found != 1) {
+        snprintf(why, wlen, "%s", found ? "more than one save in save-import" : "no save found in save-import");
+        fprintf(stderr, "[dcrt] save: save-import holds no save (%s), left as is\n",
+                found ? "more than one"
+                      : "no SAVE0.DAT with sce_sys/dcrt_slot or sce_sys/sdslot.dat; an encrypted Vita save "
+                        "can't be read");
+        return -1;
     }
     char before[256] = "";
     if (backup_locked("before-import", before, sizeof(before)) && count_files(hle_save_dir(), 0)) {
@@ -533,10 +638,22 @@ static int import_locked(char *why, size_t wlen)
     }
     /* A PS Vita save: turn its slot table into dcrt's slot files. */
     if (!looks_like_save_dcrt(fresh)) {
-        const int slots = slots_from_sdslot(fresh);
+        char sd[1300];
+        snprintf(sd, sizeof(sd), "%s/sce_sys/sdslot.dat", fresh);
+        if ((!access(sd, F_OK) && !has_sdslot(fresh)) || looks_encrypted(fresh)) {
+            remove_tree(fresh);
+            fprintf(stderr, "[dcrt] save: import refused, the save looks encrypted (copied straight from a "
+                            "Vita); export it decrypted with a save manager\n");
+            snprintf(why, wlen, "the save is encrypted");
+            return -1;
+        }
+        int slots = slots_from_sdslot(fresh);
+        if (slots <= 0)
+            slots = slots_from_current(fresh);
         if (slots <= 0) {
             remove_tree(fresh);
-            fprintf(stderr, "[dcrt] save: import failed, the Vita save's slot table is unreadable\n");
+            fprintf(stderr, "[dcrt] save: import failed, the Vita save has no readable slot table "
+                            "(sce_sys/sdslot.dat) and there is no current save to take one from\n");
             snprintf(why, wlen, "the Vita save could not be read");
             return -1;
         }

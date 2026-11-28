@@ -28,7 +28,7 @@ target_link_libraries(vita-inspect PRIVATE vitaelf)
 # 32-bit ARM hard-float (armhf). Use cmake/armhf-toolchain.cmake to cross build.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm|armv7.*|armhf)$")
   add_executable(dcrt src/main.c src/loader.c src/hle.c src/hle_kernel.c
-                      src/hle_libc.c src/hle_io.c src/savemgr.c src/menutext.c src/hle_misc.c
+                      src/hle_libc.c src/hle_io.c src/savemgr.c src/zipread.c src/menutext.c src/hle_misc.c
                      src/guest_patch.c
                      src/hle_ngs.c src/hle_ult.c src/hle_audio.c src/hle_pvf.c src/hle_net.c src/osk.c src/video.c
                      src/thunk.S)
@@ -87,9 +87,10 @@ if(TARGET gxm_test)
 endif()
 if(NOT CMAKE_CROSSCOMPILING)
   find_package(Threads REQUIRED)
-  add_executable(savemgr_menutext_test tests/savemgr_menutext_test.c src/savemgr.c src/menutext.c)
+  add_executable(savemgr_menutext_test tests/savemgr_menutext_test.c src/savemgr.c src/zipread.c
+                 src/menutext.c)
   target_include_directories(savemgr_menutext_test PRIVATE src)
-  target_link_libraries(savemgr_menutext_test PRIVATE Threads::Threads)
+  target_link_libraries(savemgr_menutext_test PRIVATE Threads::Threads ZLIB::ZLIB)
   add_test(NAME savemgr_menutext COMMAND savemgr_menutext_test)
 endif()
 find_package(Python3 COMPONENTS Interpreter)
