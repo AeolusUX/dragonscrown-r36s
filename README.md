@@ -11,26 +11,81 @@ files; `.gitignore` blocks the usual file types.
 
 ## Installing the pre-release
 
-The pre-release zip (from the Releases page) holds the runtime, a PortMaster
-launcher, licences and these notes. It has no game files.
+This is an early test build. It runs the PS Vita version of Dragon's Crown
+on Linux handhelds through PortMaster. It contains **no game files**: you
+need your own copy of the game.
 
-1. Your device needs PortMaster and OpenGL ES 3.1 (tested on the GameConsole
-   O30S with dArkOS; RK3326 and RK3562 devices with Mali GPUs should work).
-2. Unzip it into your ports folder (on dArkOS/ArkOS: `EASYROMS/ports`, or
-   `/roms/ports`), so you get `ports/Dragons Crown.sh` and
-   `ports/dragonscrown/`.
-3. Copy your own decrypted PS Vita Dragon's Crown (PCSE00019, USA) game
-   folder into `ports/dragonscrown/gamedata`, so that
-   `ports/dragonscrown/gamedata/eboot.bin` exists (with `sce_sys` and the
-   data folders next to it).
-4. Restart EmulationStation (or refresh the games list) and start
-   **Dragons Crown** from Ports. The first launch builds a shader cache, so
-   it is slower.
+### What you need
 
-Saves go to `ports/dragonscrown/save`. `settings.txt` there switches
-`performance=1` (default, faster) and `performance=0` (sharper). Quit with
-Select + Start. If something goes wrong, attach `ports/dragonscrown/log.txt`
-to a GitHub issue.
+- A handheld with **PortMaster** installed and a GPU with **OpenGL ES 3.1**.
+  Tested on the GameConsole O30S (RK3326) with dArkOS. Other RK3326 and
+  RK3566/RK3562 devices running ArkOS, dArkOS, ROCKNIX or AmberELEC should
+  work but are untested.
+- Your own **decrypted** PS Vita Dragon's Crown, USA version **PCSE00019**:
+  the game folder that holds `eboot.bin`, `sce_sys` and the game's data
+  folders. An encrypted copy (straight from the Vita's memory card) will
+  not start.
+- A PC with an SD card reader, or another way to copy files to the card.
+- The pre-release zip from the Releases page of this repository.
+
+### Steps
+
+1. **Turn the handheld off** and put its SD card in your PC. (With two
+   cards, use the one that holds your games.)
+2. **Find the ports folder.** It is the folder that already holds the `.sh`
+   files of your other PortMaster ports. On ArkOS and dArkOS it is `ports`
+   on the `EASYROMS` drive. On ROCKNIX and AmberELEC it is `roms/ports`.
+3. **Unzip the pre-release into that folder.** You should now have:
+   ```
+   ports/
+     Dragons Crown.sh
+     dragonscrown/
+       dcrt
+       gamedata/
+       licenses/
+       README.md
+       ...
+   ```
+   Don't unzip it into a subfolder of its own (no `ports/dragonscrown-.../`).
+4. **Copy the game in.** Copy everything *inside* your PCSE00019 folder into
+   `ports/dragonscrown/gamedata`, so that this file exists:
+   ```
+   ports/dragonscrown/gamedata/eboot.bin
+   ```
+   Not `gamedata/PCSE00019/eboot.bin`. Delete the `README.txt` placeholder
+   in `gamedata` if you like.
+5. **Put the card back and start the handheld.** If the game doesn't show
+   up under Ports, refresh the games list (on ArkOS/dArkOS: Start, then
+   Game Settings, then Update Gamelists) or restart EmulationStation.
+6. **Start "Dragons Crown" from Ports.** The first start takes longer while
+   shaders are prepared; later starts are quicker.
+
+### Playing
+
+- Buttons keep the Vita's positions: A = Circle, B = Cross, X = Triangle,
+  Y = Square, L1/R1 = L/R, Start and Select as on the Vita. There is no
+  touch screen, so touch controls aren't available.
+- **Quit with Select + Start.** This also saves the fps and RAM summary.
+- Saves are in `ports/dragonscrown/save`. Back this folder up before
+  updating.
+- `ports/dragonscrown/settings.txt` (made on first start):
+  `performance=1` (default) renders at a lower resolution for speed;
+  `performance=0` is sharper but slower.
+
+### Updating
+
+Unzip the new pre-release over the old one and say yes to replacing files.
+Your `gamedata`, `save` and `settings.txt` are kept.
+
+### If something goes wrong
+
+- **Back to the menu straight away:** open `ports/dragonscrown/log.txt`.
+  "gamedata/eboot.bin not found" means step 4 put the files in the wrong
+  place. An OpenGL ES error means the device's GPU driver isn't supported.
+- **Anything else** (crash, wrong picture, slowdown): quit with Select +
+  Start if you can, then attach `ports/dragonscrown/log.txt` to a GitHub
+  issue and say which part of the game you were in. The log contains no
+  game data.
 
 ## Status
 
