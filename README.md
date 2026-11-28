@@ -72,6 +72,9 @@ need your own copy of the game.
 - **Quit with Select + Start**, or pick **Exit Game** on the title menu and
   answer YES (it replaces the PlayStation Store entry). Both save the fps and RAM
   summary.
+- The title menu is Start Game, Import Save, Options, Gallery and Exit
+  Game. The PlayStation Network rows (Upload Save Data, the Store) are gone,
+  since there is no network service here.
 - Saves are in `ports/dragonscrown/save`. See *Save backups* below.
 - `ports/dragonscrown/settings.txt` (made on first start):
   `performance=1` (default) renders at a lower resolution for speed;
