@@ -37,22 +37,25 @@
 #define FMS_COUNT 0x57fu   /* strings in it */
 #define FMS_HEADER 0x20u
 
-/* Matched by text, so the strings' numbers don't matter. save_row: only
- * when the Download row really imports (guest_patch.c). */
+/* Matched by text, so the strings' numbers don't matter: a string is
+ * edited when it equals `from`, or, with `also` set, when it starts with
+ * `from` and contains `also`. save_row: only when the Download row really
+ * imports (guest_patch.c). */
 static const struct {
-    const char *from, *to;
+    const char *from, *also, *to;
     int save_row;
 } k_edits[] = {
-    {"PlayStation$Store", "Exit Game", 0},
-    {"Accessing ##(PSSTORE).", "Quit to the launcher.", 0},
-    {"Connect to ##(PSSTORE)?", "Exit the game?", 0},
-    {"Download Save Data", "Import Save", 1},
-    {"##(DOWNLOAD) save data from ##(PSN).", "Load a save from save-import.", 1},
-    {"##(DOWNLOAD) save data from server?", "Import the save in save-import?", 1},
-    {"##(DOWNLOAD) save data from ##(PSN).\nIn order to share data, you must sign in\nto ##(PSN) with the same "
-     "online ID\nthat was used to ##(UPLOAD) data.",
-     "Import the save in the save-import folder?\nYour current save is backed up first.\nThe game then closes; "
-     "start it again.",
+    {"PlayStation$Store", NULL, "Exit Game", 0},
+    {"Accessing ##(PSSTORE).", NULL, "Quit to the launcher.", 0},
+    {"Connect to ##(PSSTORE)?", NULL, "Exit the game?", 0},
+    {"Download Save Data", NULL, "Import Save", 1},
+    /* the help line under the menu */
+    {"You can share save data between", "##(DOWNLOAD) save data from the server",
+     "Load a save from the save-import folder.\nYour current save is backed up first.", 1},
+    /* the box shown when the row is chosen */
+    {"In order to share save data between", "##(DOWNLOAD) from the server",
+     "Imports the save in the save-import folder.\nYour current save is backed up first.\n"
+     "The game then closes; start it again to play it.",
      1},
 };
 int guest_save_rows_active(void) __attribute__((weak));
@@ -104,9 +107,17 @@ static int edit_sheet(uintptr_t at, uint8_t *sheet)
         const uint32_t next = (uint32_t)(z - sheet) + 1;
         const char *cur = (const char *)sheet + p;
         for (unsigned k = 0; k < NEDITS; k++) {
-            if (strcmp(cur, k_edits[k].from) || (k_edits[k].save_row && !save_rows))
+            if (k_edits[k].save_row && !save_rows)
                 continue;
-            const size_t old_len = strlen(k_edits[k].from), new_len = strlen(k_edits[k].to);
+            if (k_edits[k].also ? strncmp(cur, k_edits[k].from, strlen(k_edits[k].from)) ||
+                                      !strstr(cur, k_edits[k].also)
+                                : strcmp(cur, k_edits[k].from) != 0)
+                continue;
+            const size_t old_len = strlen(cur), new_len = strlen(k_edits[k].to);
+            if (new_len > old_len) {
+                fprintf(stderr, "[dcrt] exit label: string %u is shorter than its new text, left as is\n", i);
+                continue;
+            }
             uint32_t table;
             memcpy(&table, sheet + FMS_HEADER + i * 4, 4);
             char text[256];
