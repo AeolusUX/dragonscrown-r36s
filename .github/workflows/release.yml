@@ -1,0 +1,41 @@
+name: release
+# Pushing a tag v* builds the armhf runtime, packages it with
+# tools/make_release.sh (runtime, launcher and licences only, never game
+# files) and publishes a GitHub pre-release with the notes in
+# .github/release-notes/<tag>.md.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Install toolchains
+        run: |
+          sudo dpkg --add-architecture armhf
+          sudo sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources
+          printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: noble noble-updates\nComponents: main universe\nArchitectures: armhf\n' | sudo tee /etc/apt/sources.list.d/ports-armhf.sources
+          sudo apt-get update
+          sudo apt-get install -y cmake zlib1g-dev gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf zlib1g-dev:armhf libsdl2-dev:armhf libgles-dev:armhf libfreetype-dev:armhf zip file
+      - name: Build armhf runtime
+        run: cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake && cmake --build build-armhf -j
+      - name: Package
+        run: |
+          short=$(git rev-parse --short=7 HEAD)
+          echo "ZIP=dragonscrown-$short-prerelease.zip" >> "$GITHUB_ENV"
+          echo "SHORT=$short" >> "$GITHUB_ENV"
+          sh tools/make_release.sh build-armhf/dcrt "dragonscrown-$short-prerelease.zip"
+          sha256sum "dragonscrown-$short-prerelease.zip" > "dragonscrown-$short-prerelease.zip.sha256"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=".github/release-notes/${GITHUB_REF_NAME}.md"
+          test -f "$notes"
+          gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --prerelease \
+            --title "Dragon's Crown pre-release ($SHORT)" --notes-file "$notes"
