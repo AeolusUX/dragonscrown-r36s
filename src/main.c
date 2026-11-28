@@ -338,7 +338,7 @@ int main(int argc, char **argv)
            lm.vars_missing);
     if (!run)
         return 0;
-    guest_patch_install();
+    guest_patch_install(lm.base, lm.size);
     savemgr_init(); /* import from save-import/, check the save */
     printf("[dcrt] calling module_start at %#x\n", m.module_start);
     fflush(stdout);

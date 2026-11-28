@@ -96,7 +96,7 @@ void guest_store_row_netcheck(void)
         quit("confirmed");
 }
 
-void guest_patch_install(void)
+void guest_patch_install(uint32_t base, uint32_t size)
 {
     const char *v = getenv("DCRT_STORE_ROW");
     g_store_row_mode = !v || !*v || !strcmp(v, "confirm") ? ROW_CONFIRM
@@ -108,6 +108,12 @@ void guest_patch_install(void)
         g_store_row_mode = ROW_OFF;
     if (g_store_row_mode == ROW_OFF)
         return;
+    /* Only in the game itself: another executable (the synthetic test,
+     * another build) may not even map this address. */
+    if (0x812f839cu < base || 0x812f839cu + 8 > (uint64_t)base + size) {
+        g_store_row_mode = ROW_OFF;
+        return;
+    }
     static const uint8_t k_store_row[8] = {0x2d, 0xe9, 0xf0, 0x47, 0x07, 0x1c, 0x88, 0x46};
     if (guest_hook_thumb(0x812f839c, k_store_row, (void *)dc_store_row_tramp))
         g_store_row_mode = ROW_OFF;
