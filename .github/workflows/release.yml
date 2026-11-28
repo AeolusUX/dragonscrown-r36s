@@ -1,11 +1,17 @@
 name: release
-# Pushing a tag v* builds the armhf runtime, packages it with
-# tools/make_release.sh (runtime, launcher and licences only, never game
-# files) and publishes a GitHub pre-release with the notes in
-# .github/release-notes/<tag>.md.
+# Run by hand (Actions > release > Run workflow, with a tag such as
+# v0.2.0-pre), or by pushing that tag. Builds the armhf runtime, packages it
+# with tools/make_release.sh (runtime, launcher and licences only, never game
+# files) and publishes a GitHub pre-release, tagged at the commit it built,
+# with the notes in .github/release-notes/<tag>.md.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.2.0-pre
+        required: true
 permissions:
   contents: write
 jobs:
@@ -35,7 +41,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes=".github/release-notes/${GITHUB_REF_NAME}.md"
+          tag="${{ inputs.tag || github.ref_name }}"
+          notes=".github/release-notes/$tag.md"
           test -f "$notes"
-          gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --prerelease \
+          gh release create "$tag" "$ZIP" "$ZIP.sha256" --prerelease --target "$(git rev-parse HEAD)" \
             --title "Dragon's Crown pre-release ($SHORT)" --notes-file "$notes"
