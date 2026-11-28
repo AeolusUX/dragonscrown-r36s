@@ -139,8 +139,9 @@ GameConsole O30S (RK3326, Mali-G31, 1 GB RAM, dArkOS):
 - [x] Input with the Vita's button layout, fonts (ScePvf on FreeType), an
       on-screen keyboard for naming save slots.
 - [x] PortMaster launcher, settings file, and a log with an fps/RAM summary.
-- [ ] Speed: gameplay runs at about 15-16 fps on the O30S (intro and menus
-      are faster). Cutting the renderer's own per-draw cost is in progress.
+- [ ] Speed: launched from Ports on the O30S, a stage runs at about 21-29
+      fps (23.5 on average), and the intro and menus are faster. Cutting the
+      renderer's own per-draw cost is in progress.
 - [ ] Wider device testing (other RK3326/RK3566 handhelds and firmwares).
 - [ ] Touch controls are not available (no touch screen).
 
