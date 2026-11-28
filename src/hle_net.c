@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "hle.h"
 #include "osk.h"
@@ -260,6 +261,28 @@ static int hle_sceAppUtilReceiveAppEvent(void *param)
     return 0;
 }
 
+/* The title menu's PlayStation Store entry opens the store through
+ * sceAppUtilStoreBrowse. There is no store here, so the entry exits the game
+ * instead, back to the launcher: the same clean exit as Select + Start (the
+ * fps summary is written, then _exit, since library destructors hang while
+ * the game's threads still run). Saves are written synchronously, so none is
+ * in progress at the title. DCRT_STORE_EXIT=0 keeps the old do-nothing reply. */
+void dcrt_perf_summary(const char *why) __attribute__((weak));
+static int hle_sceAppUtilStoreBrowse(const void *param)
+{
+    const char *v = getenv("DCRT_STORE_EXIT");
+    if (v && !strcmp(v, "0")) {
+        fprintf(stderr, "[dcrt] apputil: store browse ignored\n");
+        return 0;
+    }
+    fprintf(stderr, "[dcrt] Exit Game (store entry): quitting\n");
+    if (dcrt_perf_summary)
+        dcrt_perf_summary("Exit Game");
+    fflush(NULL);
+    _exit(0);
+    (void)param;
+}
+
 const HleNamed hle_net_table[] = {
     HLE_AS("SceNet", "sceNetInit", hle_ok),
     HLE_AS("SceNet", "sceNetTerm", hle_ok),
@@ -310,5 +333,6 @@ const HleNamed hle_net_table[] = {
     HLE("SceAppUtil", sceAppUtilSystemParamGetInt),
     HLE("SceAppUtil", sceAppUtilSystemParamGetString),
     HLE("SceAppUtil", sceAppUtilReceiveAppEvent),
+    HLE("SceAppUtil", sceAppUtilStoreBrowse),
 };
 const unsigned hle_net_count = sizeof(hle_net_table) / sizeof(hle_net_table[0]);
