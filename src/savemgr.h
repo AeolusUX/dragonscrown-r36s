@@ -8,9 +8,10 @@
  *   save-backups/manual-YYYYMMDD-HHMMSS/  Select + L1 + R1 held for a second
  *   save-backups/before-overwrite-.../    before a save slot is overwritten
  *   save-backups/before-import-.../       before an import replaces the save
- *   save-import/                          put a save or backup folder's
- *                                         contents here to import/restore it
- *                                         on the next start
+ *   save-import/                          put a save, a backup folder or a
+ *                                         decrypted PS Vita save here; it is
+ *                                         imported on the next start or with
+ *                                         the title menu's Import Save
  * DCRT_SAVE_BACKUPS=0 turns the backups off.
  */
 #ifndef DC_SAVEMGR_H
@@ -42,6 +43,12 @@ int savemgr_write_file(const char *path, const void *buf, size_t size, int64_t o
 /* Takes a backup now; kind names it ("manual", ...). Returns 0 on success.
  * The name of the folder made goes to name (may be NULL). */
 int savemgr_backup(const char *kind, char *name, size_t len);
+
+/* Title menu "Import Save": imports save-import/ now, as at startup (the
+ * current save is backed up first). 1 imported, 0 save-import is empty,
+ * -1 not imported; why gets a short reason. The game should be restarted
+ * afterwards, since it may hold the old save in memory. */
+int savemgr_import_now(char *why, size_t len);
 
 #ifdef __cplusplus
 }

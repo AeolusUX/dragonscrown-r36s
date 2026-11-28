@@ -202,21 +202,77 @@ static int count_files(const char *dir, int depth)
     return n;
 }
 
-/* A save made by dcrt has at least one slot file, sce_sys/dcrt_slotN. */
-static int looks_like_save(const char *dir)
+/* A PS Vita save's slot table, sce_sys/sdslot.dat: magic, a used flag per
+ * slot at 0x200, and each slot's SceAppUtilSaveDataSlotParam (0x34C bytes)
+ * in a 0x400 block from 0x400 (the layout Vita3K reads too). */
+#define SDSLOT_FLAGS 0x200
+#define SDSLOT_DATA 0x400
+#define SDSLOT_BLOCK 0x400
+#define SDSLOT_SLOTS 256
+#define SLOT_PARAM 0x34C
+static const uint8_t k_sdslot_magic[4] = {'S', 'D', 'S', 'L'};
+
+static int has_sdslot(const char *dir)
+{
+    char p[1100];
+    snprintf(p, sizeof(p), "%s/sce_sys/sdslot.dat", dir);
+    FILE *f = fopen(p, "rb");
+    if (!f)
+        return 0;
+    uint8_t m[4] = {0};
+    const int ok = fread(m, 1, 4, f) == 4 && !memcmp(m, k_sdslot_magic, 4);
+    fclose(f);
+    return ok;
+}
+
+static int looks_like_save_dcrt(const char *dir)
 {
     char p[1100];
     snprintf(p, sizeof(p), "%s/sce_sys", dir);
     DIR *d = opendir(p);
-    if (!d)
-        return 0;
     int ok = 0;
     struct dirent *e;
-    while ((e = readdir(d)))
+    while (d && (e = readdir(d)))
         if (!strncmp(e->d_name, "dcrt_slot", 9))
             ok = 1;
-    closedir(d);
+    if (d)
+        closedir(d);
     return ok;
+}
+
+/* A save made by dcrt has at least one slot file, sce_sys/dcrt_slotN; a
+ * save copied from a PS Vita (decrypted) has sce_sys/sdslot.dat. */
+static int looks_like_save(const char *dir)
+{
+    return looks_like_save_dcrt(dir) || has_sdslot(dir);
+}
+
+/* For a PS Vita save: writes sce_sys/dcrt_slotN for each used slot in
+ * sdslot.dat. Returns the number of slots, -1 on error. */
+static int slots_from_sdslot(const char *dir)
+{
+    char p[1100];
+    snprintf(p, sizeof(p), "%s/sce_sys/sdslot.dat", dir);
+    FILE *f = fopen(p, "rb");
+    if (!f)
+        return -1;
+    static uint8_t buf[SDSLOT_DATA + SDSLOT_SLOTS * SDSLOT_BLOCK];
+    const size_t n = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    if (n < SDSLOT_DATA || memcmp(buf, k_sdslot_magic, 4))
+        return -1;
+    int slots = 0;
+    for (unsigned i = 0; i < SDSLOT_SLOTS; i++) {
+        const size_t at = SDSLOT_DATA + (size_t)i * SDSLOT_BLOCK;
+        if (!buf[SDSLOT_FLAGS + i] || at + SLOT_PARAM > n)
+            continue;
+        char out[1200];
+        snprintf(out, sizeof(out), "%s/sce_sys/dcrt_slot%u", dir, i);
+        if (savemgr_write_file(out, buf + at, SLOT_PARAM, 0, 1))
+            return -1;
+        slots++;
+    }
+    return slots;
 }
 
 static void stamp(char *out, size_t len)
@@ -420,13 +476,16 @@ static int verify_locked(void)
 
 /* ---- startup: import, then check ---------------------------------------- */
 
-static void import_locked(void)
+/* 1 imported, 0 nothing to import, -1 not imported; why gets a short reason. */
+static int import_locked(char *why, size_t wlen)
 {
     char dir[1100];
     sibling("save-import", dir, sizeof(dir));
     mkdir(dir, 0755);
-    if (count_files(dir, 0) == 0)
-        return;
+    if (count_files(dir, 0) == 0) {
+        snprintf(why, wlen, "save-import is empty");
+        return 0;
+    }
     /* A whole backup folder dropped in (save-import/auto-.../) counts too. */
     char src[1400];
     snprintf(src, sizeof(src), "%s", dir);
@@ -447,15 +506,17 @@ static void import_locked(void)
         if (d)
             closedir(d);
         if (found != 1) {
-            fprintf(stderr, "[dcrt] save: save-import holds no dcrt save (%s), left as is\n",
-                    found ? "more than one" : "no sce_sys/dcrt_slot file");
-            return;
+            snprintf(why, wlen, "%s", found ? "more than one save in save-import" : "no save found in save-import");
+            fprintf(stderr, "[dcrt] save: save-import holds no save (%s), left as is\n",
+                    found ? "more than one" : "no sce_sys/dcrt_slot or sce_sys/sdslot.dat; an encrypted Vita save can't be read");
+            return -1;
         }
     }
     char before[256] = "";
     if (backup_locked("before-import", before, sizeof(before)) && count_files(hle_save_dir(), 0)) {
         fprintf(stderr, "[dcrt] save: import skipped, the current save could not be backed up\n");
-        return;
+        snprintf(why, wlen, "could not back up the current save");
+        return -1;
     }
     /* Copy into a fresh folder first, then swap it in. */
     char fresh[1100], old[1100];
@@ -467,13 +528,26 @@ static void import_locked(void)
     if (files <= 0) {
         remove_tree(fresh);
         fprintf(stderr, "[dcrt] save: import failed while copying\n");
-        return;
+        snprintf(why, wlen, "copying failed");
+        return -1;
+    }
+    /* A PS Vita save: turn its slot table into dcrt's slot files. */
+    if (!looks_like_save_dcrt(fresh)) {
+        const int slots = slots_from_sdslot(fresh);
+        if (slots <= 0) {
+            remove_tree(fresh);
+            fprintf(stderr, "[dcrt] save: import failed, the Vita save's slot table is unreadable\n");
+            snprintf(why, wlen, "the Vita save could not be read");
+            return -1;
+        }
+        fprintf(stderr, "[dcrt] save: PS Vita save, %d slot%s\n", slots, slots == 1 ? "" : "s");
     }
     rename(hle_save_dir(), old);
     if (rename(fresh, hle_save_dir())) {
         rename(old, hle_save_dir());
         fprintf(stderr, "[dcrt] save: import failed (%s)\n", strerror(errno));
-        return;
+        snprintf(why, wlen, "could not swap the save in");
+        return -1;
     }
     remove_tree(old); /* kept in before-import */
     /* Empty save-import, keeping what was imported as a backup, so it isn't
@@ -489,6 +563,22 @@ static void import_locked(void)
     write_manifest_locked();
     fprintf(stderr, "[dcrt] save: imported %d files from save-import%s%s\n", files, *before ? "; the old save is in " : "",
             before);
+    snprintf(why, wlen, "%d files", files);
+    return 1;
+}
+
+/* ---- import from the title menu ----------------------------------------- */
+
+int savemgr_import_now(char *why, size_t len)
+{
+    if (!backups_on()) {
+        snprintf(why, len, "save management is off");
+        return -1;
+    }
+    pthread_mutex_lock(&g_mu);
+    const int r = import_locked(why, len);
+    pthread_mutex_unlock(&g_mu);
+    return r;
 }
 
 void savemgr_init(void)
@@ -496,7 +586,8 @@ void savemgr_init(void)
     if (!backups_on())
         return;
     pthread_mutex_lock(&g_mu);
-    import_locked();
+    char why[128];
+    import_locked(why, sizeof(why));
     const int v = verify_locked();
     if (v == 0) {
         /* Changed outside the game (edited, copied, or damaged): keep a copy
