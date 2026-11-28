@@ -69,15 +69,15 @@ the same folder names and layout.
      Dragons Crown.sh
      dragonscrown/
        dcrt
+       gamedata/
        licenses/
        README.md
        ...
    ```
    Don't unzip it into a subfolder of its own (no `ports/dragonscrown-.../`).
 4. **Copy the game in.** Open `ports/dragonscrown/gamedata` (on ArkOS and
-   dArkOS: `EASYROMS/ports/dragonscrown/gamedata`) and make the `gamedata`
-   folder if it isn't there yet. Copy everything *inside* your decrypted
-   PCSE00019 folder into it, so that you have:
+   dArkOS: `EASYROMS/ports/dragonscrown/gamedata`). Copy everything
+   *inside* your decrypted PCSE00019 folder into it, so that you have:
    ```
    ports/dragonscrown/gamedata/
      eboot.bin
@@ -85,7 +85,8 @@ the same folder names and layout.
      ...the game's other files and folders
    ```
    Not `gamedata/PCSE00019/eboot.bin`: the port doesn't use a PCSE00019
-   folder level.
+   folder level. Delete the `README.txt` placeholder in `gamedata` if you
+   like.
 5. **Eject the card safely** in your PC, then put it back in the handheld
    and start it. If the game doesn't show
    up under Ports, refresh the games list (on ArkOS/dArkOS: Start, then
