@@ -108,6 +108,19 @@ GameConsole O30S (RK3326, Mali-G31, 1 GB RAM, dArkOS):
 - [ ] Wider device testing (other RK3326/RK3566 handhelds and firmwares).
 - [ ] Touch controls are not available (no touch screen).
 
+### About the frame rate
+
+The fps figures above look low, but the game plays better than the number
+suggests. Dragon's Crown is a 2D side-scroller: the camera pans slowly
+along a flat scene, so the whole screen never jumps at once the way it does
+when a 3D camera turns. Vanillaware's characters are hand-drawn puppets
+animated in bold, clearly readable poses, much like traditional animation
+that runs at 12 or 24 drawings a second, so a lower frame rate still reads
+as fluid motion. Soft, layered glow and particle effects in the fights also
+help hide the step from one frame to the next.
+
+The speed work continues regardless, to make busy fights steadier.
+
 ## Build
 
 Host tools (any Linux PC):
