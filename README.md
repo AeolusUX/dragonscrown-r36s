@@ -148,7 +148,9 @@ GameConsole O30S (RK3326, Mali-G31, 1 GB RAM, dArkOS):
 ### About the frame rate
 
 The fps figures above look low, but the game plays better than the number
-suggests. Dragon's Crown is a 2D side-scroller: the camera pans slowly
+suggests. The game itself keeps its normal speed when the frame rate drops
+(it shows fewer frames, it doesn't slow down), so a stage plays at the
+Vita's pace. Dragon's Crown is a 2D side-scroller: the camera pans slowly
 along a flat scene, so the whole screen never jumps at once the way it does
 when a 3D camera turns. Vanillaware's characters are hand-drawn puppets
 animated in bold, clearly readable poses, much like traditional animation
@@ -156,7 +158,8 @@ that runs at 12 or 24 drawings a second, so a lower frame rate still reads
 as fluid motion. Soft, layered glow and particle effects in the fights also
 help hide the step from one frame to the next.
 
-The speed work continues regardless, to make busy fights steadier.
+The Vita version aims for 60 fps, so the speed work continues, to make
+busy fights smoother.
 
 ## Build
 
