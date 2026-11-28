@@ -94,11 +94,15 @@ The port protects your save on its own:
   was changed or damaged outside the game, the log says so and a copy is
   kept as `check-failed-...`.
 
-**Restore or import a save:** copy a backup folder (or its contents, or a
-save folder from another device running this port) into
-`ports/dragonscrown/save-import/`, then start the game. The current save is
+**Restore or import a save:** copy a backup folder (or its contents, a
+save folder from another device running this port, or a decrypted PS Vita
+save folder for PCSE00019) into `ports/dragonscrown/save-import/`. Then pick
+**Import Save** on the title menu (it replaces Download Save Data) and answer
+YES; the game closes, and the next start loads the imported save. Starting
+the game with a save waiting there imports it too. The current save is
 first copied to `before-import-...`, then replaced, and `save-import` is
-emptied. **Export:** every folder in `save-backups` is a complete save;
+emptied. A PS Vita save has to be the decrypted copy: an encrypted one is
+refused and your save is left as it was. **Export:** every folder in `save-backups` is a complete save;
 copy it off the SD card.
 
 ### Updating
