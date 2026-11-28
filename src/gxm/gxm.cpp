@@ -3540,6 +3540,40 @@ long proc_kb(const char *file, const char *key) {
     std::fclose(f);
     return v;
 }
+// RSS by kind of mapping, from /proc/self/smaps (kernel 4.4 has no
+// RssAnon/RssFile lines): anonymous, device (the GPU driver's /dev/mali
+// mappings) and file-backed, in KB.
+void smaps_rss(long &anon, long &dev, long &file) {
+    anon = dev = file = 0;
+    FILE *f = std::fopen("/proc/self/smaps", "r");
+    if (!f)
+        return;
+    char line[512];
+    int kind = 0; // 0 anon, 1 dev, 2 file
+    while (std::fgets(line, sizeof line, f)) {
+        const size_t hex = std::strspn(line, "0123456789abcdef");
+        if (hex && line[hex] == '-') {
+            // "start-end perms offset dev inode   path": the path is the
+            // sixth field, absent for anonymous memory.
+            const char *q = line;
+            for (int field = 0; field < 5 && q; field++) {
+                q = std::strchr(q, ' ');
+                while (q && *q == ' ')
+                    q++;
+            }
+            if (!q || !*q || *q == '\n' || *q == '[')
+                kind = 0;
+            else if (!std::strncmp(q, "/dev/", 5))
+                kind = 1;
+            else
+                kind = 2;
+        } else if (!std::strncmp(line, "Rss:", 4)) {
+            const long kb = std::atol(line + 4);
+            (kind == 0 ? anon : kind == 1 ? dev : file) += kb;
+        }
+    }
+    std::fclose(f);
+}
 double tex_mb() {
     uint64_t b = 0;
     for (auto &t : g_textures)
@@ -3611,6 +3645,8 @@ void frame(uint64_t prep, uint64_t present) {
         // anonymous (heap, game memory) vs file/shared mappings (GPU driver),
         // the C heap, and the renderer's own pools and caches.
         {
+long anon_kb, dev_kb, file_kb;
+            smaps_rss(anon_kb, dev_kb, file_kb);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
             const struct mallinfo mi = mallinfo(); // mallinfo2 needs glibc 2.33; the O30S has older
@@ -3627,11 +3663,10 @@ void frame(uint64_t prep, uint64_t present) {
                 async_q = g_async.todo.size() + g_async.done.size();
             }
             std::fprintf(stderr,
-                "[dcrt] perf memory %u: anon %ld MB, file %ld MB, shmem %ld MB; heap in use %u MB, free %u MB,"
+                "[dcrt] perf memory %u: anon %ld MB, device %ld MB, file %ld MB; heap in use %u MB, free %u MB,"
                 " mmapped %u MB; %zu GL buffers pooled, %zu programs, %zu shader sources, %u surface views,"
                 " %zu async textures queued\n",
-                m_idx, proc_kb("/proc/self/status", "RssAnon:") / 1024, proc_kb("/proc/self/status", "RssFile:") / 1024,
-                proc_kb("/proc/self/status", "RssShmem:") / 1024, static_cast<unsigned>(mi.uordblks) >> 20,
+                m_idx, anon_kb / 1024, dev_kb / 1024, file_kb / 1024, static_cast<unsigned>(mi.uordblks) >> 20,
                 static_cast<unsigned>(mi.fordblks) >> 20, static_cast<unsigned>(mi.hblkhd) >> 20, pooled,
                 g_programs.size(), g_shader_src.size(), g_surface_views, async_q);
         }
