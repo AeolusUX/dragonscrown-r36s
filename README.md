@@ -1,7 +1,5 @@
 # dcrt: Dragon's Crown Vita runtime for Linux handhelds
 
-![Dragon's Crown port cover](docs/cover.png)
-
 A native runtime that loads the PS Vita version of Dragon's Crown
 (PCSE00019, USA) on 32-bit ARM Linux handhelds (tested on the GameConsole O30S), and runs its
 original ARMv7 code directly. Vita system calls are replaced by our own
