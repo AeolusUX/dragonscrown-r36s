@@ -38,28 +38,49 @@ int guest_hook_thumb(uint32_t addr, const uint8_t expect[8], void *fn)
     return 0;
 }
 
-/* The title menu's Store row, shown as "Exit Game". 0x812f839c is the
- * game's handler for that row: it runs every game tick from the moment the
- * row is chosen, through the "Exit the game?" prompt, until shortly after
- * YES, and for no other row. After YES the game starts the network check
- * (sceNetCheckDialogInit, hle_net.c), which also comes before uploading or
- * downloading a save, but only the Store row has its handler running then.
- * So the game quits at the network check when the handler ran within the
- * last two seconds: after YES, never on NO, never on the save rows.
- *   DCRT_STORE_ROW unset or "confirm": that (default)
- *   DCRT_STORE_ROW=now     quit as soon as the row is chosen, no prompt
- *   DCRT_STORE_ROW=probe   only log each handler call
- *   DCRT_STORE_ROW=0       leave the game code alone */
+/* The title menu's network rows, renamed by menutext.c:
+ *   PlayStation Store   -> Exit Game     quits the game
+ *   Download Save Data  -> Import Save   imports save-import/ (a backup or a
+ *                                        PS Vita save), then quits so the
+ *                                        game starts again with it
+ * (Upload Save Data is left as it is.)
+ * Each row has a handler in the game that runs every game tick from the
+ * moment the row is chosen, through its confirmation, until shortly after
+ * YES, and only for that row. After YES the game starts its network check
+ * (sceNetCheckDialogInit, hle_net.c), which then fails and returns to the
+ * menu. So the action runs at the network check, for the row whose handler
+ * ran within the last two seconds: after YES only, never on NO.
+ *
+ * The Store row's handler (0x812f839c) is hooked at its first instruction.
+ * The Download handler doesn't start on a 4-byte boundary, so instead the
+ * menu's call to it (a Thumb BL) is pointed at a small stub placed just
+ * after the game's code, which jumps to a native trampoline (thunk.S).
+ *
+ *   DCRT_STORE_ROW unset or "confirm": Exit Game as above (default)
+ *   DCRT_STORE_ROW=now     quit as soon as Exit Game is chosen, no prompt
+ *   DCRT_STORE_ROW=probe   only log each Store handler call
+ *   DCRT_STORE_ROW=0       leave the Store row alone
+ *   DCRT_SAVE_ROWS=0       leave the Download row alone */
+#include <pthread.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "savemgr.h"
+
 void dc_store_row_tramp(void);
+void dc_download_row_tramp(void);
 void dcrt_perf_summary(const char *why) __attribute__((weak));
+void video_toast(const char *msg) __attribute__((weak));
 
 enum { ROW_OFF, ROW_CONFIRM, ROW_NOW, ROW_PROBE };
+enum { ROW_STORE, ROW_DOWNLOAD, NROWS };
+static const char *const k_row_name[NROWS] = {"Exit Game", "Import Save"};
 static int g_store_row_mode;
-static volatile int64_t g_store_row_last_ms = -1000000;
+static int g_save_rows;
+static volatile int64_t g_row_last_ms[NROWS] = {-1000000, -1000000};
+/* Set once a row's action ran; cleared when the row is chosen again. */
+static volatile int g_row_fired[NROWS];
 
 static int64_t now_ms(void)
 {
@@ -77,27 +98,157 @@ static void quit(const char *where)
     _exit(0);
 }
 
-void dc_store_row_hit(const uint32_t *regs)
+static void note_row(int row)
 {
     const int64_t ms = now_ms();
+    if (g_row_last_ms[row] < ms - 2000) {
+        fprintf(stderr, "[dcrt] %s chosen\n", k_row_name[row]);
+        g_row_fired[row] = 0;
+    }
+    g_row_last_ms[row] = ms;
+}
+
+void dc_store_row_hit(const uint32_t *regs)
+{
     if (g_store_row_mode == ROW_PROBE)
         fprintf(stderr, "[dcrt] store row: hit at %lld ms r0=%#x r1=%#x r2=%#x r3=%#x lr=%#x\n",
-                (long long)ms, regs[0], regs[1], regs[2], regs[3], regs[5]);
-    else if (g_store_row_last_ms < ms - 2000)
-        fprintf(stderr, "[dcrt] Exit Game chosen\n");
-    g_store_row_last_ms = ms;
+                (long long)now_ms(), regs[0], regs[1], regs[2], regs[3], regs[5]);
+    note_row(ROW_STORE);
     if (g_store_row_mode == ROW_NOW)
         quit("store row");
 }
 
+void dc_menu_row_hit(int row)
+{
+    if (row == 2)
+        note_row(ROW_DOWNLOAD);
+}
+
+static void toast(const char *msg)
+{
+    if (video_toast)
+        video_toast(msg); /* logs it too */
+    else
+        fprintf(stderr, "[dcrt] message: %s\n", msg);
+}
+
+/* Off the game thread, so the menu keeps drawing (and shows the message). */
+static void *import_worker(void *arg)
+{
+    (void)arg;
+    char why[128], msg[200];
+    const int r = savemgr_import_now(why, sizeof(why));
+    if (r == 0) {
+        toast("Put a save in the save-import folder first");
+        return NULL;
+    }
+    if (r < 0) {
+        snprintf(msg, sizeof(msg), "Not imported: %s", why);
+        toast(msg);
+        return NULL;
+    }
+    toast("Save imported. Start the game again");
+    sleep(4);
+    quit("import save");
+    return NULL;
+}
+
+static void run_detached(void *(*fn)(void *))
+{
+    pthread_t t;
+    if (!pthread_create(&t, NULL, fn, NULL))
+        pthread_detach(t);
+}
+
 void guest_store_row_netcheck(void)
 {
-    if (g_store_row_mode == ROW_CONFIRM && now_ms() - g_store_row_last_ms <= 2000)
+    const int64_t ms = now_ms();
+    int row = -1;
+    int64_t last = ms - 2001;
+    for (int r = 0; r < NROWS; r++)
+        if (!g_row_fired[r] && g_row_last_ms[r] > last) {
+            last = g_row_last_ms[r];
+            row = r;
+        }
+    if (row < 0)
+        return;
+    g_row_fired[row] = 1; /* one action per choice of the row */
+    if (row == ROW_STORE && g_store_row_mode == ROW_CONFIRM)
         quit("confirmed");
+    else if (row == ROW_DOWNLOAD && g_save_rows)
+        run_detached(import_worker);
+}
+
+/* Thumb BL from site to target, as stored (two little-endian halfwords). */
+static void thumb_bl(uint32_t site, uint32_t target, uint8_t out[4])
+{
+    const int32_t off = (int32_t)(target - (site + 4));
+    const uint32_t s = (uint32_t)off >> 31 & 1, i1 = (uint32_t)off >> 23 & 1, i2 = (uint32_t)off >> 22 & 1;
+    const uint32_t j1 = !(i1 ^ s), j2 = !(i2 ^ s);
+    const uint16_t hi = (uint16_t)(0xF000 | s << 10 | ((uint32_t)off >> 12 & 0x3ff));
+    const uint16_t lo = (uint16_t)(0xD000 | j1 << 13 | j2 << 11 | ((uint32_t)off >> 1 & 0x7ff));
+    memcpy(out, &hi, 2);
+    memcpy(out + 2, &lo, 2);
+}
+
+/* Points the BL at site (which must call `from`) at a new Thumb stub that
+ * jumps to fn. stub is 8 bytes of writable memory, 4-byte aligned. */
+static int redirect_bl(uint32_t site, uint32_t from, uint8_t *stub, void *fn)
+{
+    uint8_t want[4], now[4];
+    thumb_bl(site, from, want);
+    memcpy(now, (void *)(uintptr_t)site, 4);
+    const int64_t dist = (int64_t)(uintptr_t)stub - (int64_t)site;
+    if (memcmp(now, want, 4) || dist > (1 << 24) - 8 || dist < -(1 << 24)) {
+        fprintf(stderr, "[dcrt] patch %#x: unexpected code, left as is\n", site);
+        return -1;
+    }
+    static const uint8_t code[4] = {0xDF, 0xF8, 0x00, 0xF0}; /* ldr.w pc, [pc, #0] */
+    const uint32_t target = (uint32_t)(uintptr_t)fn;
+    memcpy(stub, code, 4);
+    memcpy(stub + 4, &target, 4);
+    __builtin___clear_cache((char *)stub, (char *)stub + 8);
+    uint8_t bl[4];
+    thumb_bl(site, (uint32_t)(uintptr_t)stub, bl);
+    uint8_t *p = (uint8_t *)(uintptr_t)site;
+    uint8_t *page = (uint8_t *)((uintptr_t)p & ~(uintptr_t)4095);
+    const size_t len = (size_t)(p + 4 - page + 4095) & ~(size_t)4095;
+    if (mprotect(page, len, PROT_READ | PROT_WRITE | PROT_EXEC))
+        return -1;
+    memcpy(p, bl, 4);
+    mprotect(page, len, PROT_READ | PROT_EXEC);
+    __builtin___clear_cache((char *)p, (char *)p + 4);
+    fprintf(stderr, "[dcrt] patch %#x: now calls %p\n", site, fn);
+    return 0;
+}
+
+static void install_save_rows(uint32_t base, uint32_t size)
+{
+    const char *v = getenv("DCRT_SAVE_ROWS");
+    if (v && !strcmp(v, "0"))
+        return;
+    /* Stubs go in a page just after the game's code, within BL range. */
+    const uintptr_t want = ((uintptr_t)base + size + 4095) & ~(uintptr_t)4095;
+    uint8_t *page = mmap((void *)want, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED)
+        return;
+    g_save_rows = !redirect_bl(0x812fa4b2, 0x812f88ba, page, (void *)dc_download_row_tramp);
+    if (!g_save_rows)
+        munmap(page, 4096);
+}
+
+int guest_save_rows_active(void)
+{
+    return g_save_rows;
 }
 
 void guest_patch_install(uint32_t base, uint32_t size)
 {
+    /* Only in the game itself: another executable (the synthetic test,
+     * another build) may not even map these addresses. */
+    if (0x812f839cu < base || 0x812fa4b6u > (uint64_t)base + size)
+        return;
+    install_save_rows(base, size);
     const char *v = getenv("DCRT_STORE_ROW");
     g_store_row_mode = !v || !*v || !strcmp(v, "confirm") ? ROW_CONFIRM
                        : !strcmp(v, "now")                ? ROW_NOW
@@ -108,12 +259,6 @@ void guest_patch_install(uint32_t base, uint32_t size)
         g_store_row_mode = ROW_OFF;
     if (g_store_row_mode == ROW_OFF)
         return;
-    /* Only in the game itself: another executable (the synthetic test,
-     * another build) may not even map this address. */
-    if (0x812f839cu < base || 0x812f839cu + 8 > (uint64_t)base + size) {
-        g_store_row_mode = ROW_OFF;
-        return;
-    }
     static const uint8_t k_store_row[8] = {0x2d, 0xe9, 0xf0, 0x47, 0x07, 0x1c, 0x88, 0x46};
     if (guest_hook_thumb(0x812f839c, k_store_row, (void *)dc_store_row_tramp))
         g_store_row_mode = ROW_OFF;

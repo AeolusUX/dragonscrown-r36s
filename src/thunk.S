@@ -61,3 +61,20 @@ dc_store_row_tramp:
     ldr     pc, =0x812f83a5
     .ltorg
     .size dc_store_row_tramp, .-dc_store_row_tramp
+
+/* Title menu Download Save Data row handler (shown as Import Save): the
+ * menu's call to it is redirected here through a stub (guest_patch.c).
+ * Notes the row, then runs the game's handler unchanged, returning
+ * straight to the menu code (lr untouched). */
+    .text
+    .arm
+    .global dc_download_row_tramp
+    .type dc_download_row_tramp, %function
+dc_download_row_tramp:
+    push    {r0-r3, r12, lr}
+    mov     r0, #2
+    bl      dc_menu_row_hit
+    pop     {r0-r3, r12, lr}
+    ldr     pc, =0x812f88bb
+    .ltorg
+    .size dc_download_row_tramp, .-dc_download_row_tramp

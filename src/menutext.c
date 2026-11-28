@@ -9,10 +9,9 @@
  * NUL-terminated UTF-8. Nothing on disk is changed. Once the game has read
  * the archive, a worker thread looks for the unpacked sheet in the game's
  * memory blocks a few times, with growing gaps, and edits three strings in
- * place, each only if it still holds the expected original text:
- *   #353 menu entry         "PlayStation$Store"       -> "Exit Game"
- *   #360 entry help text    "Accessing ##(PSSTORE)."  -> "Quit to the launcher."
- *   #426 confirmation       "Connect to ##(PSSTORE)?" -> "Exit the game?"
+ * place, each only if it still holds the expected original text (k_edits):
+ * the Store entry, its help text and confirmation become Exit Game, and the
+ * Download Save Data entry and its texts become Import Save.
  * The new texts are no longer than the old. When the game has filled the
  * string table, the rest of an old string is left after the new NUL; if the
  * table is still empty (the game may count strings by walking them), the new
@@ -38,14 +37,25 @@
 #define FMS_COUNT 0x57fu   /* strings in it */
 #define FMS_HEADER 0x20u
 
+/* Matched by text, so the strings' numbers don't matter. save_row: only
+ * when the Download row really imports (guest_patch.c). */
 static const struct {
-    unsigned index;
     const char *from, *to;
+    int save_row;
 } k_edits[] = {
-    {353, "PlayStation$Store", "Exit Game"},
-    {360, "Accessing ##(PSSTORE).", "Quit to the launcher."},
-    {426, "Connect to ##(PSSTORE)?", "Exit the game?"},
+    {"PlayStation$Store", "Exit Game", 0},
+    {"Accessing ##(PSSTORE).", "Quit to the launcher.", 0},
+    {"Connect to ##(PSSTORE)?", "Exit the game?", 0},
+    {"Download Save Data", "Import Save", 1},
+    {"##(DOWNLOAD) save data from ##(PSN).", "Load a save from save-import.", 1},
+    {"##(DOWNLOAD) save data from server?", "Import the save in save-import?", 1},
+    {"##(DOWNLOAD) save data from ##(PSN).\nIn order to share data, you must sign in\nto ##(PSN) with the same "
+     "online ID\nthat was used to ##(UPLOAD) data.",
+     "Import the save in the save-import folder?\nYour current save is backed up first.\nThe game then closes; "
+     "start it again.",
+     1},
 };
+int guest_save_rows_active(void) __attribute__((weak));
 #define NEDITS (sizeof(k_edits) / sizeof(k_edits[0]))
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -84,37 +94,33 @@ static int edit_sheet(uintptr_t at, uint8_t *sheet)
     if (size != FMS_SIZE || header != FMS_HEADER || count != FMS_COUNT)
         return -1;
     const uint32_t strings = FMS_HEADER + count * 4;
-    uint32_t off[440] = {0};
+    const int save_rows = guest_save_rows_active && guest_save_rows_active();
+    int changed = 0;
     uint32_t p = strings;
-    for (unsigned i = 0; i < 440 && p < size; i++) {
-        off[i] = p;
+    for (unsigned i = 0; i < count && p < size; i++) {
         const uint8_t *z = memchr(sheet + p, 0, size - p);
         if (!z)
             return -1;
-        p = (uint32_t)(z - sheet) + 1;
-    }
-    int changed = 0;
-    for (unsigned k = 0; k < NEDITS; k++) {
-        const unsigned i = k_edits[k].index;
-        const char *cur = (const char *)sheet + off[i];
-        const size_t old_len = strlen(k_edits[k].from), new_len = strlen(k_edits[k].to);
-        if (!off[i] || strcmp(cur, k_edits[k].from)) {
-            if (strncmp(cur, k_edits[k].to, new_len))
-                fprintf(stderr, "[dcrt] exit label: string %u is not the expected text, left as is\n", i);
-            continue;
+        const uint32_t next = (uint32_t)(z - sheet) + 1;
+        const char *cur = (const char *)sheet + p;
+        for (unsigned k = 0; k < NEDITS; k++) {
+            if (strcmp(cur, k_edits[k].from) || (k_edits[k].save_row && !save_rows))
+                continue;
+            const size_t old_len = strlen(k_edits[k].from), new_len = strlen(k_edits[k].to);
+            uint32_t table;
+            memcpy(&table, sheet + FMS_HEADER + i * 4, 4);
+            char text[256];
+            memset(text, ' ', old_len);
+            memcpy(text, k_edits[k].to, new_len);
+            size_t n = old_len;
+            if (table) { /* the game indexes by the table: a shorter string is fine */
+                text[new_len] = 0;
+                n = new_len + 1;
+            }
+            if (!write_mem(at + p, text, n))
+                changed++;
         }
-        uint32_t table;
-        memcpy(&table, sheet + FMS_HEADER + i * 4, 4);
-        char text[64];
-        memset(text, ' ', old_len);
-        memcpy(text, k_edits[k].to, new_len);
-        size_t n = old_len;
-        if (table) { /* the game indexes by the table: a shorter string is fine */
-            text[new_len] = 0;
-            n = new_len + 1;
-        }
-        if (!write_mem(at + off[i], text, n))
-            changed++;
+        p = next;
     }
     return changed;
 }

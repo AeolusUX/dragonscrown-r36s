@@ -30,6 +30,8 @@ unsigned hle_memblocks(void **base, uint32_t *size, unsigned max)
     return 1;
 }
 
+int guest_save_rows_active(void) { return 1; }
+
 static int failures;
 #define CHECK(c)                                                         \
     do {                                                                 \
@@ -132,11 +134,52 @@ static void test_savemgr(const char *root)
     CHECK(count_prefix(backups, "imported-") == 1);
     CHECK(count_prefix(imp, "mysave") == 0);
 
+    /* A PS Vita save (sdslot.dat, no dcrt slot files) gets slot files. */
+    snprintf(sub, sizeof(sub), "%s/PCSE00019", imp);
+    mkdir(sub, 0755);
+    snprintf(q, sizeof(q), "%s/sce_sys", sub);
+    mkdir(q, 0755);
+    snprintf(q, sizeof(q), "%s/sce_sys/sdslot.dat", sub);
+    {
+        static uint8_t sd[0x400 + 256 * 0x400];
+        memcpy(sd, "SDSL\0\0\0\0\0\1", 10);
+        sd[0x200] = 1;
+        memcpy(sd + 0x400 + 0x304, "\x07\0\0\0", 4);
+        FILE *f = fopen(q, "wb");
+        fwrite(sd, 1, sizeof(sd), f);
+        fclose(f);
+    }
+    snprintf(q, sizeof(q), "%s/SAVE0.DAT", sub);
+    put(q, "from vita");
+    char why[128];
+    CHECK(savemgr_import_now(why, sizeof(why)) == 1);
+    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "from vita"));
+    snprintf(q, sizeof(q), "%s/sce_sys/dcrt_slot0", g_save);
+    {
+        struct stat st;
+        CHECK(stat(q, &st) == 0 && st.st_size == 0x34C);
+    }
+    CHECK(savemgr_import_now(why, sizeof(why)) == 0); /* emptied */
+
+    /* An encrypted (unreadable) slot table is refused, the save kept. */
+    snprintf(sub, sizeof(sub), "%s/enc", imp);
+    mkdir(sub, 0755);
+    snprintf(q, sizeof(q), "%s/sce_sys", sub);
+    mkdir(q, 0755);
+    snprintf(q, sizeof(q), "%s/sce_sys/sdslot.dat", sub);
+    put(q, "garbage");
+    snprintf(q, sizeof(q), "%s/SAVE0.DAT", sub);
+    put(q, "enc");
+    CHECK(savemgr_import_now(why, sizeof(why)) == -1);
+    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "from vita"));
+    snprintf(q, sizeof(q), "rm -rf '%s'/enc", imp);
+    CHECK(system(q) == 0);
+
     /* Something that isn't a dcrt save is left alone. */
     snprintf(q, sizeof(q), "%s/notes.txt", imp);
     put(q, "x");
     savemgr_init();
-    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "imported"));
+    CHECK(slurp(p, buf, sizeof(buf)) == 0 && !strcmp(buf, "from vita"));
     CHECK(access(q, F_OK) == 0);
 }
 
@@ -161,6 +204,8 @@ static void test_menutext(int filled_table)
             strcpy(t, "Accessing ##(PSSTORE).");
         else if (i == 426)
             strcpy(t, "Connect to ##(PSSTORE)?");
+        else if (i == 349)
+            strcpy(t, "Download Save Data");
         else
             snprintf(t, sizeof(t), "s%u", i);
         if (filled_table)
@@ -185,6 +230,8 @@ static void test_menutext(int filled_table)
         CHECK(!strcmp(label, "Exit Game        ")); /* padded to 17 */
     CHECK(memmem(s, size, "Quit to the launcher.", 21) != NULL);
     CHECK(memmem(s, size, "Exit the game?", 14) != NULL);
+    CHECK(memmem(s, size, "Import Save", 11) != NULL);
+    CHECK(memmem(s, size, "Download Save Data", 18) == NULL);
     /* The number of strings is unchanged. */
     unsigned n = 0;
     for (uint32_t p = strings; p < at; p++)

@@ -18,5 +18,8 @@ void guest_patch_install(uint32_t base, uint32_t size);
 /* Called at the game's network check: quits when it follows YES on the
  * title menu's Exit Game entry. */
 void guest_store_row_netcheck(void);
+/* Nonzero when the Download Save Data row acts as Import Save (so
+ * menutext.c renames it). */
+int guest_save_rows_active(void);
 
 #endif
