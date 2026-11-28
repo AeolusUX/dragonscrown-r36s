@@ -55,5 +55,7 @@ typedef int32_t SceUID;
 const char *hle_app0_dir(void);
 /* Host directory for savedata0: and ux0:data. */
 const char *hle_save_dir(void);
+/* Snapshot of the game's memory blocks (hle_kernel.c). */
+unsigned hle_memblocks(void **base, uint32_t *size, unsigned max);
 
 #endif

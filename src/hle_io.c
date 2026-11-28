@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "hle.h"
+#include "menutext.h"
 
 #define SCE_O_RDONLY 0x0001
 #define SCE_O_WRONLY 0x0002
@@ -81,10 +82,15 @@ static int hle_sceIoOpen(const char *path, int flags, int mode)
     }
     if (getenv("DCRT_TRACE_IO"))
         fprintf(stderr, "[dcrt] io: open %s -> %d\n", path, fd);
+    menutext_note_open(fd, path);
     return fd;
 }
 
-static int hle_sceIoClose(int fd) { return close(fd) ? SCE_ERRNO(errno) : 0; }
+static int hle_sceIoClose(int fd)
+{
+    menutext_note_close(fd);
+    return close(fd) ? SCE_ERRNO(errno) : 0;
+}
 
 static int trace_reads(void)
 {
@@ -119,6 +125,8 @@ static void log_chunks(const char *what, const uint8_t *buf, size_t n)
 
 static int hle_sceIoRead(int fd, void *buf, uint32_t size)
 {
+    if (menutext_watching(fd))
+        menutext_note_read(fd, (int64_t)lseek(fd, 0, SEEK_CUR), size);
     ssize_t n = read(fd, buf, size);
     if (getenv("DCRT_TRACE_IO"))
     {
@@ -137,6 +145,7 @@ static int hle_sceIoWrite(int fd, const void *buf, uint32_t size)
 
 static int hle_sceIoPread(int fd, void *buf, uint32_t size, int64_t off)
 {
+    menutext_note_read(fd, off, size);
     ssize_t n = pread(fd, buf, size, (off_t)off);
     if (trace_reads())
         fprintf(stderr, "[dcrt] io: pread fd %d size %u off %lld -> %d\n", fd, size, (long long)off, (int)n);

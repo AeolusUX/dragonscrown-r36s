@@ -108,12 +108,32 @@ static int hle_sceKernelGetMemBlockBase(SceUID uid, void **base)
 
 static int hle_sceKernelFreeMemBlock(SceUID uid)
 {
+    pthread_mutex_lock(&g_obj_lock);
     KObj *o = obj_get(uid, OBJ_MEMBLOCK);
-    if (!o)
+    if (!o) {
+        pthread_mutex_unlock(&g_obj_lock);
         return SCE_KERNEL_ERROR_UNKNOWN_UID;
+    }
     munmap(o->u.mem.base, o->u.mem.size);
     obj_free(o);
+    pthread_mutex_unlock(&g_obj_lock);
     return SCE_OK;
+}
+
+/* The game's memory blocks right now (for dcrt's own scans; a block may be
+ * freed after this returns, so read them with process_vm_readv). */
+unsigned hle_memblocks(void **base, uint32_t *size, unsigned max)
+{
+    unsigned n = 0;
+    pthread_mutex_lock(&g_obj_lock);
+    for (int i = 0; i < MAX_OBJ && n < max; i++)
+        if (g_obj[i].kind == OBJ_MEMBLOCK && g_obj[i].u.mem.base) {
+            base[n] = g_obj[i].u.mem.base;
+            size[n] = g_obj[i].u.mem.size;
+            n++;
+        }
+    pthread_mutex_unlock(&g_obj_lock);
+    return n;
 }
 
 /* ---- mutexes ----------------------------------------------------------- */

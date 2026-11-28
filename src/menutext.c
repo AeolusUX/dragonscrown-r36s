@@ -1,0 +1,246 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Renames the title menu's "PlayStation Store" entry to "Exit Game" (the
+ * entry itself quits, see sceAppUtilStoreBrowse in hle_net.c).
+ *
+ * The menu text is the game's system message sheet (SystemMsg_US.fms in
+ * DRACRO.CPK), which the game unpacks into its own memory: "FMSB", u32 size,
+ * u32 header size 0x20, u32 string count at +0x14, a table of one u32 per
+ * string (zero in the file, filled in by the game), then the strings,
+ * NUL-terminated UTF-8. Nothing on disk is changed. Once the game has read
+ * the archive, a worker thread looks for the unpacked sheet in the game's
+ * memory blocks a few times, with growing gaps, and edits three strings in
+ * place, each only if it still holds the expected original text:
+ *   #353 menu entry         "PlayStation$Store"       -> "Exit Game"
+ *   #360 entry help text    "Accessing ##(PSSTORE)."  -> "Quit to the launcher."
+ *   #426 confirmation       "Connect to ##(PSSTORE)?" -> "Exit the game?"
+ * The new texts are no longer than the old. When the game has filled the
+ * string table, the rest of an old string is left after the new NUL; if the
+ * table is still empty (the game may count strings by walking them), the new
+ * text is padded with spaces instead so the string count never changes.
+ * Memory is read and written with process_vm_readv/writev, so a block freed
+ * mid-scan is a failed read, not a crash. DCRT_EXIT_LABEL=0 turns it off.
+ */
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/uio.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "hle.h"
+#include "menutext.h"
+
+#define FMS_SIZE 0xbbe0u   /* SystemMsg_US.fms unpacked, 48,144 bytes */
+#define FMS_COUNT 0x57fu   /* strings in it */
+#define FMS_HEADER 0x20u
+
+static const struct {
+    unsigned index;
+    const char *from, *to;
+} k_edits[] = {
+    {353, "PlayStation$Store", "Exit Game"},
+    {360, "Accessing ##(PSSTORE).", "Quit to the launcher."},
+    {426, "Connect to ##(PSSTORE)?", "Exit the game?"},
+};
+#define NEDITS (sizeof(k_edits) / sizeof(k_edits[0]))
+
+static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
+static int g_started, g_armed, g_done;
+#define MAX_FDS 1024
+static unsigned char g_cpk_fd[MAX_FDS];
+
+static int enabled(void)
+{
+    const char *v = getenv("DCRT_EXIT_LABEL");
+    const char *s = getenv("DCRT_STORE_EXIT");
+    return !(v && !strcmp(v, "0")) && !(s && !strcmp(s, "0"));
+}
+
+static int read_mem(uintptr_t addr, void *out, size_t n)
+{
+    struct iovec local = {out, n}, remote = {(void *)addr, n};
+    return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == (ssize_t)n ? 0 : -1;
+}
+
+static int write_mem(uintptr_t addr, const void *in, size_t n)
+{
+    struct iovec local = {(void *)in, n}, remote = {(void *)addr, n};
+    return process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == (ssize_t)n ? 0 : -1;
+}
+
+/* Checks a sheet found at `at` (a copy is in `sheet`) and edits it.
+ * Returns the number of strings changed, or -1 if it isn't the sheet. */
+static int edit_sheet(uintptr_t at, uint8_t *sheet)
+{
+    uint32_t size, header, count;
+    memcpy(&size, sheet + 4, 4);
+    memcpy(&header, sheet + 8, 4);
+    memcpy(&count, sheet + 0x14, 4);
+    if (size != FMS_SIZE || header != FMS_HEADER || count != FMS_COUNT)
+        return -1;
+    const uint32_t strings = FMS_HEADER + count * 4;
+    uint32_t off[440] = {0};
+    uint32_t p = strings;
+    for (unsigned i = 0; i < 440 && p < size; i++) {
+        off[i] = p;
+        const uint8_t *z = memchr(sheet + p, 0, size - p);
+        if (!z)
+            return -1;
+        p = (uint32_t)(z - sheet) + 1;
+    }
+    int changed = 0;
+    for (unsigned k = 0; k < NEDITS; k++) {
+        const unsigned i = k_edits[k].index;
+        const char *cur = (const char *)sheet + off[i];
+        const size_t old_len = strlen(k_edits[k].from), new_len = strlen(k_edits[k].to);
+        if (!off[i] || strcmp(cur, k_edits[k].from)) {
+            if (strncmp(cur, k_edits[k].to, new_len))
+                fprintf(stderr, "[dcrt] exit label: string %u is not the expected text, left as is\n", i);
+            continue;
+        }
+        uint32_t table;
+        memcpy(&table, sheet + FMS_HEADER + i * 4, 4);
+        char text[64];
+        memset(text, ' ', old_len);
+        memcpy(text, k_edits[k].to, new_len);
+        size_t n = old_len;
+        if (table) { /* the game indexes by the table: a shorter string is fine */
+            text[new_len] = 0;
+            n = new_len + 1;
+        }
+        if (!write_mem(at + off[i], text, n))
+            changed++;
+    }
+    return changed;
+}
+
+/* One pass over the game's memory blocks. 1 when the sheet was found. */
+static int scan_once(void)
+{
+    static void *base[512];
+    static uint32_t size[512];
+    const unsigned nb = hle_memblocks(base, size, 512);
+    static uint8_t buf[(1 << 20) + 16];
+    static uint8_t sheet[FMS_SIZE];
+    int found = 0;
+    for (unsigned b = 0; b < nb; b++) {
+        const uintptr_t start = (uintptr_t)base[b];
+        for (uint32_t at = 0; at < size[b]; at += 1 << 20) {
+            /* 16 bytes of overlap so a header across two chunks is seen. */
+            size_t n = size[b] - at < (1u << 20) + 16 ? size[b] - at : (1u << 20) + 16;
+            if (read_mem(start + at, buf, n))
+                break;
+            const uint8_t *q = buf;
+            size_t left = n;
+            while (left >= 8) {
+                const uint8_t *hit = memmem(q, left, "FMSB\xe0\xbb\x00\x00", 8);
+                if (!hit)
+                    break;
+                const uintptr_t addr = start + at + (uintptr_t)(hit - buf);
+                if (!read_mem(addr, sheet, sizeof(sheet))) {
+                    const int r = edit_sheet(addr, sheet);
+                    if (r >= 0) {
+                        fprintf(stderr, "[dcrt] exit label: menu text at %#lx, %d strings changed\n",
+                                (unsigned long)addr, r);
+                        found = 1;
+                    }
+                }
+                left -= (size_t)(hit - q) + 1;
+                q = hit + 1;
+            }
+        }
+    }
+    return found;
+}
+
+static void *worker(void *arg)
+{
+    (void)arg;
+    /* Seconds after each arming: the sheet is unpacked soon after the
+     * archive read, but the first read of the archive comes early. */
+    static const unsigned waits[] = {1, 2, 3, 5, 8, 12, 20, 30, 45, 60, 90, 120};
+    for (;;) {
+        pthread_mutex_lock(&g_mu);
+        while (!g_armed)
+            pthread_cond_wait(&g_cv, &g_mu);
+        g_armed = 0;
+        pthread_mutex_unlock(&g_mu);
+        int found = 0;
+        for (unsigned w = 0; w < sizeof(waits) / sizeof(waits[0]) && !found; w++) {
+            sleep(waits[w]);
+            pthread_mutex_lock(&g_mu);
+            const int rearmed = g_armed;
+            pthread_mutex_unlock(&g_mu);
+            if (rearmed)
+                break; /* start the schedule again */
+            struct timespec t0, t1;
+            clock_gettime(CLOCK_MONOTONIC, &t0);
+            found = scan_once();
+            clock_gettime(CLOCK_MONOTONIC, &t1);
+            if (getenv("DCRT_TRACE_EXIT_LABEL"))
+                fprintf(stderr, "[dcrt] exit label: scan %u took %.0f ms\n", w,
+                        (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6);
+        }
+        if (found) {
+            pthread_mutex_lock(&g_mu);
+            g_done = 1;
+            pthread_mutex_unlock(&g_mu);
+            return NULL;
+        }
+    }
+}
+
+static void arm(void)
+{
+    pthread_mutex_lock(&g_mu);
+    if (!g_done) {
+        if (!g_started) {
+            pthread_t t;
+            if (!pthread_create(&t, NULL, worker, NULL)) {
+                pthread_detach(t);
+                g_started = 1;
+            }
+        }
+        g_armed = 1;
+        pthread_cond_signal(&g_cv);
+    }
+    pthread_mutex_unlock(&g_mu);
+}
+
+void menutext_note_open(int fd, const char *path)
+{
+    if (fd < 0 || fd >= MAX_FDS)
+        return;
+    const size_t n = path ? strlen(path) : 0;
+    g_cpk_fd[fd] = n > 4 && !strcasecmp(path + n - 4, ".cpk") && enabled();
+}
+
+void menutext_note_read(int fd, int64_t offset, uint32_t size)
+{
+    if (fd < 0 || fd >= MAX_FDS || !g_cpk_fd[fd])
+        return;
+    static int first = 1;
+    /* SystemMsg_US.fms sits at 0x363ea000 in the USA archive: reading it
+     * restarts the schedule. Any first archive read starts it too. */
+    const int64_t fms = 0x363ea000;
+    if (first || (offset <= fms && offset + size > fms)) {
+        first = 0;
+        arm();
+    }
+}
+
+int menutext_watching(int fd)
+{
+    return fd >= 0 && fd < MAX_FDS && g_cpk_fd[fd];
+}
+
+void menutext_note_close(int fd)
+{
+    if (fd >= 0 && fd < MAX_FDS)
+        g_cpk_fd[fd] = 0;
+}
