@@ -13,7 +13,7 @@ implementations on SDL2 and OpenGL ES.
 of the game. Never commit executables, modules, archives, saves or license
 files; `.gitignore` blocks the usual file types.
 
-## Installing the pre-release
+## Installing the latest release
 
 This is an early test build. It runs the PS Vita version of Dragon's Crown
 on Linux handhelds through PortMaster. It contains **no game files**: you
@@ -30,7 +30,7 @@ need your own copy of the game.
   folders. An encrypted copy (straight from the Vita's memory card) will
   not start.
 - A PC with an SD card reader, or another way to copy files to the card.
-- The pre-release zip from the Releases page of this repository.
+- The zip from the latest release on the Releases page of this repository.
 
 ### Steps
 
@@ -39,7 +39,7 @@ need your own copy of the game.
 2. **Find the ports folder.** It is the folder that already holds the `.sh`
    files of your other PortMaster ports. On ArkOS and dArkOS it is `ports`
    on the `EASYROMS` drive. On ROCKNIX and AmberELEC it is `roms/ports`.
-3. **Unzip the pre-release into that folder.** You should now have:
+3. **Unzip the release zip into that folder.** You should now have:
    ```
    ports/
      Dragons Crown.sh
@@ -112,7 +112,7 @@ the SD card.
 
 ### Updating
 
-Unzip the new pre-release over the old one and say yes to replacing files.
+Unzip the new release over the old one and say yes to replacing files.
 Your `gamedata`, `save` and `settings.txt` are kept.
 
 ### If something goes wrong

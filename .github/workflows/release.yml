@@ -2,7 +2,8 @@ name: release
 # Run by hand (Actions > release > Run workflow, with a tag such as
 # v0.2.0-pre), or by pushing that tag. Builds the armhf runtime, packages it
 # with tools/make_release.sh (runtime, launcher and licences only, never game
-# files) and publishes a GitHub pre-release, tagged at the commit it built,
+# files) and publishes it as the latest GitHub release (titled pre-release),
+# tagged at the commit it built,
 # with the notes in .github/release-notes/<tag>.md.
 on:
   push:
@@ -44,5 +45,5 @@ jobs:
           tag="${{ inputs.tag || github.ref_name }}"
           notes=".github/release-notes/$tag.md"
           test -f "$notes"
-          gh release create "$tag" "$ZIP" "$ZIP.sha256" --prerelease --target "$(git rev-parse HEAD)" \
+          gh release create "$tag" "$ZIP" "$ZIP.sha256" --latest --target "$(git rev-parse HEAD)" \
             --title "Dragon's Crown pre-release ($SHORT)" --notes-file "$notes"
