@@ -520,9 +520,10 @@ static void *manual_backup(void *arg)
 }
 
 /* Face buttons read straight from the kernel input device, by key code, for
- * pads whose SDL mapping gets them wrong. The RG CubeXX under Knulli reports
- * right/bottom/top/left as BTN_C/BTN_EAST/BTN_NORTH/BTN_SOUTH (306/305/307/
- * 304), which PortMaster's mapping does not match. DCRT_FACE_CODES=r,b,t,l
+ * pads whose SDL mapping gets them wrong. Under Knulli the RG CubeXX and
+ * RG35XX-H report right/bottom/top/left (A/B/X/Y) as BTN_SOUTH/BTN_EAST/
+ * BTN_NORTH/BTN_C (304/305/307/306), as Knulli's own es_input.cfg lists them,
+ * and PortMaster's mapping swaps them. DCRT_FACE_CODES=r,b,t,l
  * (key codes of the right, bottom, top and left buttons) sets them for any
  * pad; DCRT_FACE_CODES=off turns this off. */
 static int g_face_fd = -2;
@@ -541,8 +542,8 @@ static void face_open(const char *pad_name)
         return;
     int c[4];
     if (env && sscanf(env, "%d,%d,%d,%d", &c[0], &c[1], &c[2], &c[3]) == 4) {
-    } else if (pad_name && strstr(pad_name, "RG CubeXX")) {
-        c[0] = BTN_C; c[1] = BTN_EAST; c[2] = BTN_NORTH; c[3] = BTN_SOUTH;
+    } else if (pad_name && (strstr(pad_name, "RG CubeXX") || strstr(pad_name, "RG35XX-H"))) {
+        c[0] = BTN_SOUTH; c[1] = BTN_EAST; c[2] = BTN_NORTH; c[3] = BTN_C;
     } else {
         return;
     }
