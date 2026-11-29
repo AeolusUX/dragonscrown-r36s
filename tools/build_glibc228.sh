@@ -27,9 +27,9 @@ mkdir -p "$sys/usr/include" "$sys/usr/lib"
 # Multiarch copies (SDL's _real_SDL_config.h, zconf.h) are merged in.
 for d in SDL2 GLES2 GLES3 KHR EGL freetype2; do
   rm -rf "$sys/usr/include/$d"
-  cp -r "$inc/$d" "$sys/usr/include/$d"
+  cp -rL "$inc/$d" "$sys/usr/include/$d"
   if [ -d "$inc/arm-linux-gnueabihf/$d" ]; then
-    cp -r "$inc/arm-linux-gnueabihf/$d/." "$sys/usr/include/$d/"
+    cp -rL "$inc/arm-linux-gnueabihf/$d/." "$sys/usr/include/$d/"
   fi
 done
 
