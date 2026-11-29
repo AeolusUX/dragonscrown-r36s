@@ -67,6 +67,9 @@ mkdir -p "$DCRT_SAVE"
 if grep -q '^performance=0' "$GAMEDIR/settings.txt"; then
   export DCRT_PERFORMANCE=0
 fi
+# egl_check=1 tests the GPU libraries before SDL opens the window, for
+# reports where the game crashes or shows no picture.
+grep -q '^egl_check=1' "$GAMEDIR/settings.txt" && export DCRT_EGL_CHECK=1
 # trace_input=1 in settings.txt logs every button press, for mapping bugs.
 grep -q '^trace_input=1' "$GAMEDIR/settings.txt" && export DCRT_TRACE_INPUT=1
 # audio_buffer=N sets the sound device buffer in frames (default 1024;

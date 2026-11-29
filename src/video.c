@@ -138,6 +138,11 @@ static int load_sdl(void)
     }
     SDL_FUNCS(X)
 #undef X
+    /* Name the SDL library that loaded: a wrong-architecture or non-firmware
+     * copy (one from PortMaster's libs, say) is a common cause of EGL crashes. */
+    Dl_info di;
+    if (dladdr((void *)p_SDL_Init, &di) && di.dli_fname)
+        fprintf(stderr, "[dcrt] video: SDL library %s\n", di.dli_fname);
     return 0;
 }
 
@@ -302,6 +307,17 @@ int video_init(void)
         fprintf(stderr, "[dcrt] video: SDL_Init failed: %s\n", p_SDL_GetError());
         pthread_mutex_unlock(&g_lock);
         return -1;
+    }
+    fprintf(stderr, "[dcrt] video: SDL video driver %s, EGL %s, GLES %s\n",
+            p_SDL_GetCurrentVideoDriver() ? p_SDL_GetCurrentVideoDriver() : "none",
+            getenv("SDL_VIDEO_EGL_DRIVER") ? getenv("SDL_VIDEO_EGL_DRIVER") : "(SDL default)",
+            getenv("SDL_VIDEO_GL_DRIVER") ? getenv("SDL_VIDEO_GL_DRIVER") : "(SDL default)");
+    /* DCRT_EGL_CHECK=1: try EGL ourselves before SDL does, so the log says
+     * which library loads and whether EGL starts even if SDL then crashes. */
+    {
+        const char *ec = getenv("DCRT_EGL_CHECK");
+        if (ec && *ec == '1')
+            egl_diagnose();
     }
     p_SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     p_SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
