@@ -499,7 +499,11 @@ void pack_upload() {
 // By default surfaces are drawn no bigger than the screen shows them: a
 // 640x480 screen shows the Vita's 960x544 at 640x363, so 0.667. The GPU's
 // fragment work falls with the pixel count, with little visible loss.
-// Performance mode (on unless DCRT_PERFORMANCE=0) caps it at 0.5.
+// Performance mode (on unless DCRT_PERFORMANCE=0) caps it at 0.55.
+// Exactly 0.5 is avoided: at half size the game's tiled backgrounds show
+// thin grid-line seams between tiles (seen on the RG52 Mini and Pocket AIS,
+// gone at 0.55 and above), for about 5% more GPU time.
+constexpr float k_min_scale = 0.55f;
 float res_scale() {
     static const float f = [] {
         const char *v = std::getenv("DCRT_RES_SCALE");
@@ -511,14 +515,14 @@ float res_scale() {
         video_window_size(&w, &h);
         if (w <= 0 || h <= 0)
             return 1.0f;
-        float x = std::max(0.5f, std::min({1.0f, w / 960.0f, h / 544.0f}));
-        // Performance mode, the default: half the Vita's size (480x272) on
-        // every screen, for more speed; the art stays clean scaled up, but
-        // below that text is unreadable (0.333 on 640x480 was).
+        float x = std::max(k_min_scale, std::min({1.0f, w / 960.0f, h / 544.0f}));
+        // Performance mode, the default: a little over half the Vita's size
+        // (528x299) on every screen, for more speed; the art stays clean
+        // scaled up, but below that text is unreadable (0.333 on 640x480 was).
         // DCRT_PERFORMANCE=0 (the launcher's performance=0 setting) keeps
         // the sharper screen-fit size.
         if (!std::getenv("DCRT_PERFORMANCE") || env_flag("DCRT_PERFORMANCE"))
-            x = std::min(x, 0.5f);
+            x = std::min(x, k_min_scale);
         GXM_LOG("surfaces drawn at %.3f of their size for a %dx%d screen\n", x, w, h);
         return x;
     }();
