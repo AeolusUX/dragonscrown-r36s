@@ -42,7 +42,7 @@ static uint32_t autopress_buttons(uint64_t now_us)
             if (end == v || *end != ':')
                 break;
             const char *nm = end + 1;
-            size_t len = strcspn(nm, ",");
+            size_t len = strcspn(nm, ",:");
             for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
                 if (strlen(names[i].name) == len && !strncmp(nm, names[i].name, len)) {
                     ev[nev].at = (uint64_t)(secs * 1e6);
