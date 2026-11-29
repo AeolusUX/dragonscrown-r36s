@@ -70,8 +70,34 @@ int guest_hook_thumb(uint32_t addr, const uint8_t expect[8], void *fn)
 
 void dc_store_row_tramp(void);
 void dc_download_row_tramp(void);
+void dc_store_bl_tramp(void);
 void dcrt_perf_summary(const char *why) __attribute__((weak));
 void video_toast(const char *msg) __attribute__((weak));
+
+/* Where the title menu code is, per release of the game. Found by lining
+ * up the menu code of both builds; every place is still checked for the
+ * expected bytes before it is changed. */
+typedef struct {
+    const char *name;
+    uint32_t store_row;   /* Store row handler */
+    uint32_t store_bl;    /* the menu's BL to it */
+    uint32_t download_bl; /* the menu's BL to the Download row handler */
+    uint32_t download_fn; /* the Download row handler */
+    uint32_t upload_bl;   /* BL adding the "Upload Save Data" label */
+    uint32_t upload_call; /* its target */
+    uint32_t rowvec;      /* movs r1, #6: the per-row vector */
+    uint32_t state_tab;   /* row -> menu state */
+    uint32_t help_tab;    /* row -> help text */
+} MenuSites;
+static const MenuSites k_sites[] = {
+    {"PCSE00019", 0x812f839c, 0x812fa526, 0x812fa4b2, 0x812f88ba, 0x812f7888, 0x813057cc, 0x812f78be, 0x812fa32a, 0x812fa3da},
+    {"PCSH00050", 0x81348fca, 0x8134b140, 0x8134b0cc, 0x813494e8, 0x813484d2, 0x8135776a, 0x81348508, 0x8134af44, 0x8134aff4},
+};
+static const MenuSites *g_sites;
+/* Where the trampolines in thunk.S continue (Thumb, so odd). */
+uint32_t dc_store_row_cont, dc_store_fn_cont, dc_download_fn_cont;
+/* A page after the game's code for BL stubs (8 bytes each). */
+static uint8_t *g_stub_page;
 
 enum { ROW_OFF, ROW_CONFIRM, ROW_NOW, ROW_PROBE };
 enum { ROW_STORE, ROW_DOWNLOAD, NROWS };
@@ -222,19 +248,27 @@ static int redirect_bl(uint32_t site, uint32_t from, uint8_t *stub, void *fn)
     return 0;
 }
 
+static uint8_t *stub_page(uint32_t base, uint32_t size)
+{
+    if (!g_stub_page) {
+        /* Within BL range: a page just after the game's code. */
+        const uintptr_t want = ((uintptr_t)base + size + 4095) & ~(uintptr_t)4095;
+        uint8_t *page = mmap((void *)want, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        g_stub_page = page == MAP_FAILED ? NULL : page;
+    }
+    return g_stub_page;
+}
+
 static void install_save_rows(uint32_t base, uint32_t size)
 {
     const char *v = getenv("DCRT_SAVE_ROWS");
     if (v && !strcmp(v, "0"))
         return;
-    /* Stubs go in a page just after the game's code, within BL range. */
-    const uintptr_t want = ((uintptr_t)base + size + 4095) & ~(uintptr_t)4095;
-    uint8_t *page = mmap((void *)want, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (page == MAP_FAILED)
+    uint8_t *page = stub_page(base, size);
+    if (!page)
         return;
-    g_save_rows = !redirect_bl(0x812fa4b2, 0x812f88ba, page, (void *)dc_download_row_tramp);
-    if (!g_save_rows)
-        munmap(page, 4096);
+    dc_download_fn_cont = g_sites->download_fn | 1;
+    g_save_rows = !redirect_bl(g_sites->download_bl, g_sites->download_fn, page, (void *)dc_download_row_tramp);
 }
 
 /* Writes n bytes at addr in the game's code. Checks nothing. */
@@ -264,21 +298,22 @@ static void hide_upload_row(void)
     const char *v = getenv("DCRT_HIDE_UPLOAD");
     if (v && !strcmp(v, "0"))
         return;
-    static const struct {
+    struct {
         uint32_t addr;
         uint8_t n, from[12], to[12];
     } k[] = {
-        /* bl 0x813057cc (add the "Upload Save Data" label) -> two nops */
-        {0x812f7888, 4, {0x0d, 0xf0, 0xa0, 0xff}, {0x00, 0xbf, 0x00, 0xbf}},
+        /* bl (add the "Upload Save Data" label) -> two nops */
+        {g_sites->upload_bl, 4, {0}, {0x00, 0xbf, 0x00, 0xbf}},
         /* movs r1, #6 -> #5: the per-row vector */
-        {0x812f78be, 2, {0x06, 0x21}, {0x05, 0x21}},
+        {g_sites->rowvec, 2, {0x06, 0x21}, {0x05, 0x21}},
         /* row -> menu state: 2,3,4,5,6,8 -> 2,4,5,6,8 */
-        {0x812fa32a, 12, {0x11, 0, 0x1a, 0, 0x23, 0, 0x2c, 0, 0x35, 0, 0x3e, 0},
+        {g_sites->state_tab, 12, {0x11, 0, 0x1a, 0, 0x23, 0, 0x2c, 0, 0x35, 0, 0x3e, 0},
          {0x11, 0, 0x23, 0, 0x2c, 0, 0x35, 0, 0x3e, 0, 0x3e, 0}},
         /* row -> help text: 354,355,356,357,358,360 -> 354,356,357,358,360 */
-        {0x812fa3da, 12, {0x06, 0, 0x09, 0, 0x0c, 0, 0x0f, 0, 0x12, 0, 0x15, 0},
+        {g_sites->help_tab, 12, {0x06, 0, 0x09, 0, 0x0c, 0, 0x0f, 0, 0x12, 0, 0x15, 0},
          {0x06, 0, 0x0c, 0, 0x0f, 0, 0x12, 0, 0x15, 0, 0x15, 0}},
     };
+    thumb_bl(g_sites->upload_bl, g_sites->upload_call, k[0].from);
     const unsigned n = sizeof(k) / sizeof(k[0]);
     const int keep6 = v && !strcmp(v, "keep6");
     for (unsigned i = 0; i < n; i++)
@@ -287,7 +322,7 @@ static void hide_upload_row(void)
             return;
         }
     for (unsigned i = 0; i < n; i++)
-        if (!(keep6 && k[i].addr == 0x812f78be) && poke(k[i].addr, k[i].to, k[i].n))
+        if (!(keep6 && k[i].addr == g_sites->rowvec) && poke(k[i].addr, k[i].to, k[i].n))
             fprintf(stderr, "[dcrt] patch %#x: could not write\n", k[i].addr);
     fprintf(stderr, "[dcrt] title menu: Upload Save Data hidden%s\n", keep6 ? " (row vector kept at 6)" : "");
 }
@@ -301,8 +336,25 @@ void guest_patch_install(uint32_t base, uint32_t size)
 {
     /* Only in the game itself: another executable (the synthetic test,
      * another build) may not even map these addresses. */
-    if (0x812f7888u < base || 0x812fa4b6u > (uint64_t)base + size)
+    g_sites = NULL;
+    for (unsigned i = 0; i < sizeof(k_sites) / sizeof(k_sites[0]) && !g_sites; i++) {
+        const MenuSites *t = &k_sites[i];
+        if (t->upload_bl < base || (uint64_t)t->help_tab + 12 > (uint64_t)base + size)
+            continue;
+        /* The Store handler's first bytes and the Download BL tell the
+         * releases apart. */
+        uint8_t bl[4];
+        thumb_bl(t->download_bl, t->download_fn, bl);
+        if (!memcmp((void *)(uintptr_t)t->store_row, (const uint8_t[]){0x2d, 0xe9, 0xf0, 0x47}, 4) &&
+            !memcmp((void *)(uintptr_t)t->download_bl, bl, 4))
+            g_sites = t;
+    }
+    if (!g_sites) {
+        fprintf(stderr, "[dcrt] title menu: unknown game version, menu left as is\n");
         return;
+    }
+    fprintf(stderr, "[dcrt] title menu: %s layout\n", g_sites->name);
+    dc_store_row_cont = (g_sites->store_row + 8) | 1;
     install_save_rows(base, size);
     hide_upload_row();
     const char *v = getenv("DCRT_STORE_ROW");
@@ -316,6 +368,16 @@ void guest_patch_install(uint32_t base, uint32_t size)
     if (g_store_row_mode == ROW_OFF)
         return;
     static const uint8_t k_store_row[8] = {0x2d, 0xe9, 0xf0, 0x47, 0x07, 0x1c, 0x88, 0x46};
-    if (guest_hook_thumb(0x812f839c, k_store_row, (void *)dc_store_row_tramp))
+    if (!(g_sites->store_row & 3)) {
+        if (guest_hook_thumb(g_sites->store_row, k_store_row, (void *)dc_store_row_tramp))
+            g_store_row_mode = ROW_OFF;
+        return;
+    }
+    /* Not 4-byte aligned (PCSH00050), so the entry hook can't go there:
+     * point the menu's call to it at a stub instead, as for Download. */
+    uint8_t *page = stub_page(base, size);
+    dc_store_fn_cont = g_sites->store_row | 1;
+    if (!page || memcmp((void *)(uintptr_t)g_sites->store_row, k_store_row, 8) ||
+        redirect_bl(g_sites->store_bl, g_sites->store_row, page + 8, (void *)dc_store_bl_tramp))
         g_store_row_mode = ROW_OFF;
 }
