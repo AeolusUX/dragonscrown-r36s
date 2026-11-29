@@ -36,7 +36,15 @@ free -m 2>/dev/null | sed -n '1,3p'
 echo "gpu: $(ls /dev/mali* /dev/dri/card* /dev/fb0 2>/dev/null | tr '\n' ' ')"
 echo "gl32: $(ls /usr/lib32/libEGL.so* /usr/lib32/libGLESv2.so* /usr/lib32/libmali.so* /usr/lib/arm-linux-gnueabihf/libEGL.so* /usr/lib/arm-linux-gnueabihf/libGLESv2.so* /usr/lib/arm-linux-gnueabihf/libmali* 2>/dev/null | tr '\n' ' ')"
 
-$ESUDO chmod +x "$GAMEDIR/dcrt"
+# ArkOS and muOS run dcrt-glibc2.28, built against glibc 2.28 for their
+# older userland (ArkOS has 2.30); every other firmware runs the normal dcrt.
+case "$CFW_NAME" in
+  ArkOS|"ArkOS "*|muOS) BINARY=dcrt-glibc2.28 ;;
+  *) BINARY=dcrt ;;
+esac
+[ -f "$GAMEDIR/$BINARY" ] || BINARY=dcrt
+echo "binary: $BINARY"
+$ESUDO chmod +x "$GAMEDIR/$BINARY"
 
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 export DCRT_APP0="$GAMEDIR/gamedata"
@@ -65,10 +73,10 @@ if [ ! -f gamedata/eboot.bin ]; then
   exit 1
 fi
 
-$GPTOKEYB "dcrt" &
-pm_platform_helper "$GAMEDIR/dcrt"
+$GPTOKEYB "$BINARY" &
+pm_platform_helper "$GAMEDIR/$BINARY"
 
-./dcrt --run gamedata/eboot.bin
-echo "=== dcrt exited with code $? ==="
+./$BINARY --run gamedata/eboot.bin
+echo "=== $BINARY exited with code $? ==="
 
 pm_finish

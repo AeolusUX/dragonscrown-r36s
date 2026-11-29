@@ -3,10 +3,13 @@
 # Builds the pre-release zip: the runtime, launcher, licences and setup
 # notes only. It never takes game files; it stops if anything outside the
 # allowlist ends up in the package.
-# Usage: tools/make_release.sh <armhf dcrt> <out.zip>
+# Usage: tools/make_release.sh <armhf dcrt> <out.zip> [dcrt-glibc2.28]
+# The optional third file is the glibc 2.28 build the launcher runs on
+# ArkOS and muOS (tools/build_glibc228.sh).
 set -eu
 dcrt=$1
 out=$(realpath -m "$2")
+old=${3:-}
 here=$(cd "$(dirname "$0")/.." && pwd)
 pkg=$here/packaging/dragonscrown
 tmp=$(mktemp -d)
@@ -17,8 +20,13 @@ cp -r "$pkg/dragonscrown" "$tmp/dragonscrown"
 cp "$dcrt" "$tmp/dragonscrown/dcrt"
 cp "$pkg/README.md" "$pkg/port.json" "$pkg/gameinfo.xml" "$tmp/dragonscrown/"
 chmod +x "$tmp/Dragons Crown.sh" "$tmp/dragonscrown/dcrt"
+if [ -n "$old" ]; then
+  file "$old" | grep -q 'ELF 32-bit LSB.*ARM' || { echo "not an armhf binary: $old" >&2; exit 1; }
+  cp "$old" "$tmp/dragonscrown/dcrt-glibc2.28"
+  chmod +x "$tmp/dragonscrown/dcrt-glibc2.28"
+fi
 # Everything allowed in the package.
-bad=$(cd "$tmp" && find . -type f | grep -v -E '^\./(Dragons Crown\.sh|dragonscrown/(dcrt|README\.md|port\.json|gameinfo\.xml|cover\.png|screenshot\.png|gamedata/README\.txt|licenses/LICENSE\.[a-z0-9-]+\.txt))$' || true)
+bad=$(cd "$tmp" && find . -type f | grep -v -E '^\./(Dragons Crown\.sh|dragonscrown/(dcrt|dcrt-glibc2\.28|README\.md|port\.json|gameinfo\.xml|cover\.png|screenshot\.png|gamedata/README\.txt|licenses/LICENSE\.[a-z0-9-]+\.txt))$' || true)
 if [ -n "$bad" ]; then
   echo "refusing to package unexpected files:" >&2
   echo "$bad" >&2

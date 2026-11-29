@@ -18,3 +18,4 @@ shadercache/
 !/packaging/dragonscrown/dragonscrown/gamedata/
 /packaging/dragonscrown/dragonscrown/gamedata/*
 !/packaging/dragonscrown/dragonscrown/gamedata/README.txt
+build-glibc228/
