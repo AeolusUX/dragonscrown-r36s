@@ -4,8 +4,8 @@
 # notes only. It never takes game files; it stops if anything outside the
 # allowlist ends up in the package.
 # Usage: tools/make_release.sh <armhf dcrt> <out.zip> [dcrt-glibc2.28]
-# The optional third file is the glibc 2.28 build the launcher runs on
-# ArkOS and muOS (tools/build_glibc228.sh).
+# The optional third file is the glibc 2.28 build the launcher falls back to
+# when dcrt needs a newer glibc than the system has (tools/build_glibc228.sh).
 set -eu
 dcrt=$1
 out=$(realpath -m "$2")

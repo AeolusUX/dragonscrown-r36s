@@ -29,6 +29,6 @@
     "arch": [
       "armhf"
     ],
-    "min_glibc": "2.38"
+    "min_glibc": "2.28"
   }
 }

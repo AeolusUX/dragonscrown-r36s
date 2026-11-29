@@ -60,7 +60,7 @@ cmake --build build-armhf -j
 The result is `build-armhf/dcrt`.
 
 The package also carries `dcrt-glibc2.28`, the same runtime linked against
-glibc 2.28, which the launcher runs on ArkOS and muOS. It is built with zig's
+glibc 2.28, which the launcher runs when the normal `dcrt` cannot start because the system glibc is older than 2.38 (ArkOS has 2.30). It is built with zig's
 clang (GCC 8, the last GCC for glibc 2.28, can't build the C++23 shader code):
 
 ```bash

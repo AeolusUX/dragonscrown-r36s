@@ -36,15 +36,17 @@ free -m 2>/dev/null | sed -n '1,3p'
 echo "gpu: $(ls /dev/mali* /dev/dri/card* /dev/fb0 2>/dev/null | tr '\n' ' ')"
 echo "gl32: $(ls /usr/lib32/libEGL.so* /usr/lib32/libGLESv2.so* /usr/lib32/libmali.so* /usr/lib/arm-linux-gnueabihf/libEGL.so* /usr/lib/arm-linux-gnueabihf/libGLESv2.so* /usr/lib/arm-linux-gnueabihf/libmali* 2>/dev/null | tr '\n' ' ')"
 
-# ArkOS and muOS run dcrt-glibc2.28, built against glibc 2.28 for their
-# older userland (ArkOS has 2.30); every other firmware runs the normal dcrt.
-case "$CFW_NAME" in
-  ArkOS|"ArkOS "*|muOS) BINARY=dcrt-glibc2.28 ;;
-  *) BINARY=dcrt ;;
-esac
-[ -f "$GAMEDIR/$BINARY" ] || BINARY=dcrt
+# dcrt needs glibc 2.38. Run it once with no arguments (it only prints its
+# usage line): if the system's glibc is too old, the loader refuses it and
+# the port runs dcrt-glibc2.28, the same runtime built against glibc 2.28.
+$ESUDO chmod +x "$GAMEDIR/dcrt" "$GAMEDIR/dcrt-glibc2.28" 2>/dev/null
+BINARY=dcrt
+probe=$("$GAMEDIR/dcrt" 2>&1)
+if ! printf '%s\n' "$probe" | grep -q '^usage:' && [ -x "$GAMEDIR/dcrt-glibc2.28" ]; then
+  echo "dcrt can't start here: $(printf '%s\n' "$probe" | grep -m1 -i 'glibc\|not found\|error')"
+  BINARY=dcrt-glibc2.28
+fi
 echo "binary: $BINARY"
-$ESUDO chmod +x "$GAMEDIR/$BINARY"
 
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 export DCRT_APP0="$GAMEDIR/gamedata"

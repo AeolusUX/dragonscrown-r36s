@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Builds dcrt-glibc2.28: the armhf runtime linked against glibc 2.28, for
 # firmware with an older userland (ArkOS ships glibc 2.30). The launcher
-# picks it on ArkOS and muOS; everything else runs the normal dcrt.
+# picks it when the normal dcrt cannot start (glibc older than 2.38).
 #
 # Debian 10's GCC 8 (the last GCC that targets glibc 2.28 natively) cannot
 # build the C++23 shader code, so this uses zig's clang. zig carries link
