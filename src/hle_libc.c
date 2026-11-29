@@ -171,6 +171,8 @@ const HleNamed hle_libc_table[] = {
     HLE_AS("SceLibc", "strlen", strlen),
     HLE_AS("SceLibc", "strncat", strncat),
     HLE_AS("SceLibc", "strncmp", strncmp),
+    HLE_AS("SceLibc", "strncasecmp", strncasecmp), /* PCSH00050 */
+    HLE_AS("SceLibc", "abs", abs),                 /* PCSH00050 */
     HLE_AS("SceLibc", "strncpy", strncpy),
     HLE_AS("SceLibc", "strstr", strstr),
     HLE_AS("SceLibKernel", "sceClibMemset", memset),
