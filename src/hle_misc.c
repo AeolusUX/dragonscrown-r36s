@@ -19,12 +19,12 @@ static int hle_ok(void) { return 0; }
 
 /* DCRT_AUTOPRESS=12:cross,20.5:down,25:cross (testing without a person):
  * presses each button for 0.2 s at that many seconds after the first pad
- * read. Names: cross circle square triangle start select up down left right
- * l r. */
+ * read; 30:right:4 holds it for 4 s instead. Names: cross circle square
+ * triangle start select up down left right l r. */
 static uint32_t autopress_buttons(uint64_t now_us)
 {
     static int parsed;
-    static struct { uint64_t at; uint32_t bits; } ev[64];
+    static struct { uint64_t at, hold; uint32_t bits; } ev[64];
     static int nev;
     static uint64_t t0;
     if (!parsed) {
@@ -46,10 +46,18 @@ static uint32_t autopress_buttons(uint64_t now_us)
             for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
                 if (strlen(names[i].name) == len && !strncmp(nm, names[i].name, len)) {
                     ev[nev].at = (uint64_t)(secs * 1e6);
+                    ev[nev].hold = 200000;
                     ev[nev].bits = names[i].bits;
                     nev++;
                 }
             v = nm + len;
+            if (*v == ':') {
+                const double hold = strtod(v + 1, &end);
+                if (nev && hold > 0)
+                    ev[nev - 1].hold = (uint64_t)(hold * 1e6);
+                v = end;
+                v += strcspn(v, ",");
+            }
             if (*v == ',')
                 v++;
         }
@@ -59,7 +67,7 @@ static uint32_t autopress_buttons(uint64_t now_us)
     uint32_t b = 0;
     const uint64_t t = now_us - t0;
     for (int i = 0; i < nev; i++) {
-        if (t >= ev[i].at && t < ev[i].at + 200000) {
+        if (t >= ev[i].at && t < ev[i].at + ev[i].hold) {
             b |= ev[i].bits;
             static int logged[64];
             if (!logged[i]) {
