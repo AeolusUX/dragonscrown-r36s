@@ -43,6 +43,12 @@ export DCRT_APP0="$GAMEDIR/gamedata"
 export DCRT_SAVE="$GAMEDIR/save"
 # One mapped vertex buffer ring: faster on Mali, and fences keep it safe.
 export DCRT_RING=unsync
+# On 64-bit firmware with a 32-bit set in /usr/lib32 (Knulli), SDL finds the
+# 64-bit libEGL first and fails ("wrong ELF class"). Point it at the 32-bit one.
+if [ -z "$SDL_VIDEO_EGL_DRIVER" ] && [ -e /usr/lib32/libEGL.so.1 ]; then
+  export SDL_VIDEO_EGL_DRIVER=/usr/lib32/libEGL.so.1
+  [ -e /usr/lib32/libGLESv2.so.2 ] && export SDL_VIDEO_GL_DRIVER=/usr/lib32/libGLESv2.so.2
+fi
 mkdir -p "$DCRT_SAVE"
 # Settings live in settings.txt next to this port. performance=1 (the
 # default) renders at a lower resolution for more speed; performance=0 is
