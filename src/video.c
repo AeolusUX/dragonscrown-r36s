@@ -18,6 +18,7 @@
 #define SDL_FUNCS(X)                                                        \
     X(int, SDL_Init, (Uint32))                                              \
     X(const char *, SDL_GetError, (void))                                   \
+    X(const char *, SDL_GetCurrentVideoDriver, (void))                      \
     X(SDL_Window *, SDL_CreateWindow, (const char *, int, int, int, int, Uint32)) \
     X(int, SDL_GL_SetAttribute, (SDL_GLattr, int))                          \
     X(SDL_GLContext, SDL_GL_CreateContext, (SDL_Window *))                  \
@@ -134,6 +135,65 @@ static int load_sdl(void)
     return 0;
 }
 
+/* Why SDL could not load or start EGL. SDL's mali-fbdev backend (Knulli on
+ * Allwinner H700) replaces the reason with "Can't load EGL/GL library on
+ * window creation", so try the steps ourselves and print each result. Returns
+ * a library path that loads when the plain soname does not, or NULL. */
+static const char *egl_diagnose(void)
+{
+    static const char *const egls[] = {
+        "libEGL.so.1", "libEGL.so", "/usr/lib32/libEGL.so.1", "/usr/lib32/libmali.so",
+        "/usr/lib/arm-linux-gnueabihf/libEGL.so.1", "/usr/lib/libEGL.so.1", NULL,
+    };
+    static const char *const gles[] = {
+        "libGLESv2.so.2", "/usr/lib32/libGLESv2.so.2", "/usr/lib32/libmali.so",
+        "/usr/lib/arm-linux-gnueabihf/libGLESv2.so.2", NULL,
+    };
+    const char *alt = NULL;
+    void *egl = NULL;
+    for (int i = 0; egls[i]; i++) {
+        if (egls[i][0] == '/' && access(egls[i], F_OK) != 0)
+            continue;
+        void *h = dlopen(egls[i], RTLD_NOW | RTLD_GLOBAL);
+        fprintf(stderr, "[dcrt] video: EGL check: %s %s\n", egls[i], h ? "loads" : dlerror());
+        if (h && !egl) {
+            egl = h;
+            if (i > 0)
+                alt = egls[i];
+        }
+    }
+    for (int i = 0; gles[i]; i++) {
+        if (gles[i][0] == '/' && access(gles[i], F_OK) != 0)
+            continue;
+        void *h = dlopen(gles[i], RTLD_NOW | RTLD_GLOBAL);
+        fprintf(stderr, "[dcrt] video: GLES check: %s %s\n", gles[i], h ? "loads" : dlerror());
+    }
+    if (!egl)
+        return NULL;
+    void *(*get_display)(void *) = (void *(*)(void *))dlsym(egl, "eglGetDisplay");
+    unsigned (*init)(void *, int *, int *) =
+        (unsigned (*)(void *, int *, int *))dlsym(egl, "eglInitialize");
+    int (*get_error)(void) = (int (*)(void))dlsym(egl, "eglGetError");
+    unsigned (*term)(void *) = (unsigned (*)(void *))dlsym(egl, "eglTerminate");
+    if (!get_display || !init || !get_error) {
+        fprintf(stderr, "[dcrt] video: EGL check: library lacks eglGetDisplay/eglInitialize\n");
+        return alt;
+    }
+    void *dpy = get_display(NULL);
+    int major = 0, minor = 0;
+    if (!dpy) {
+        fprintf(stderr, "[dcrt] video: EGL check: no default display (error 0x%x)\n", get_error());
+    } else if (!init(dpy, &major, &minor)) {
+        fprintf(stderr, "[dcrt] video: EGL check: eglInitialize failed (error 0x%x); "
+                        "check /dev/mali0 access and the GPU driver version\n", get_error());
+    } else {
+        fprintf(stderr, "[dcrt] video: EGL check: EGL %d.%d initializes\n", major, minor);
+        if (term)
+            term(dpy);
+    }
+    return alt;
+}
+
 static int load_gl(void)
 {
 #define X(ret, name, args)                                                  \
@@ -246,6 +306,29 @@ int video_init(void)
     g_window = p_SDL_CreateWindow("Dragon's Crown", SDL_WINDOWPOS_UNDEFINED,
                                   SDL_WINDOWPOS_UNDEFINED, 960, 544,
                                   SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP);
+    if (!g_window) {
+        /* Print why EGL failed; if the GPU library only loads by a full
+         * path (a 32-bit one in /usr/lib32), point SDL at it and retry. */
+        fprintf(stderr, "[dcrt] video: window failed (%s), video driver %s\n", p_SDL_GetError(),
+                p_SDL_GetCurrentVideoDriver() ? p_SDL_GetCurrentVideoDriver() : "none");
+        const char *alt = getenv("SDL_VIDEO_EGL_DRIVER") ? NULL : egl_diagnose();
+        if (alt) {
+            fprintf(stderr, "[dcrt] video: retrying with SDL_VIDEO_EGL_DRIVER=%s\n", alt);
+            setenv("SDL_VIDEO_EGL_DRIVER", alt, 1);
+            if (!getenv("SDL_VIDEO_GL_DRIVER")) {
+                const char *gl = strstr(alt, "libmali") ? alt : NULL;
+                if (!gl && access("/usr/lib32/libGLESv2.so.2", F_OK) == 0)
+                    gl = "/usr/lib32/libGLESv2.so.2";
+                if (gl)
+                    setenv("SDL_VIDEO_GL_DRIVER", gl, 1);
+            }
+            p_SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+            p_SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+            g_window = p_SDL_CreateWindow("Dragon's Crown", SDL_WINDOWPOS_UNDEFINED,
+                                          SDL_WINDOWPOS_UNDEFINED, 960, 544,
+                                          SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP);
+        }
+    }
     if (g_window) {
         g_ctx = p_SDL_GL_CreateContext(g_window);
         g_gles3 = g_ctx != NULL;

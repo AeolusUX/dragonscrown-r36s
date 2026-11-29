@@ -32,6 +32,9 @@ echo "=== Dragon's Crown port log, $(date '+%Y-%m-%d %H:%M:%S') ==="
 echo "device: ${DEVICE_NAME:-?} ($(tr -d '\0' < /proc/device-tree/model 2>/dev/null)), CFW: ${CFW_NAME:-?} ${CFW_VERSION:-}"
 echo "screen: ${DISPLAY_WIDTH:-?}x${DISPLAY_HEIGHT:-?}, settings: $(grep -v '^#' "$GAMEDIR/settings.txt" 2>/dev/null | tr '\n' ' ')"
 free -m 2>/dev/null | sed -n '1,3p'
+# dcrt is 32-bit: list the 32-bit GPU libraries and GPU devices it can use.
+echo "gpu: $(ls /dev/mali* /dev/dri/card* /dev/fb0 2>/dev/null | tr '\n' ' ')"
+echo "gl32: $(ls /usr/lib32/libEGL.so* /usr/lib32/libGLESv2.so* /usr/lib32/libmali.so* /usr/lib/arm-linux-gnueabihf/libEGL.so* /usr/lib/arm-linux-gnueabihf/libGLESv2.so* /usr/lib/arm-linux-gnueabihf/libmali* 2>/dev/null | tr '\n' ' ')"
 
 $ESUDO chmod +x "$GAMEDIR/dcrt"
 
