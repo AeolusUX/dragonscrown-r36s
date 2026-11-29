@@ -18,6 +18,8 @@
  * text is padded with spaces instead so the string count never changes.
  * Memory is read and written with process_vm_readv/writev, so a block freed
  * mid-scan is a failed read, not a crash. DCRT_EXIT_LABEL=0 turns it off.
+ * DCRT_FMS_DUMP=<folder> also saves every message sheet found (any size,
+ * any language) there as fms_<size>.bin, to add other releases' texts.
  */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -136,6 +138,38 @@ static int edit_sheet(uintptr_t at, uint8_t *sheet)
     return changed;
 }
 
+/* DCRT_FMS_DUMP: saves the sheet at addr (any size) once per size. */
+static void dump_sheet(uintptr_t addr)
+{
+    const char *dir = getenv("DCRT_FMS_DUMP");
+    if (!dir || !*dir)
+        return;
+    uint32_t hdr[6];
+    if (read_mem(addr, hdr, sizeof hdr) || hdr[2] != FMS_HEADER || hdr[1] < 0x40 || hdr[1] > (4u << 20))
+        return;
+    static uint32_t seen[64];
+    for (unsigned i = 0; i < 64; i++) {
+        if (seen[i] == hdr[1])
+            return;
+        if (!seen[i]) {
+            seen[i] = hdr[1];
+            break;
+        }
+    }
+    uint8_t *b = malloc(hdr[1]);
+    if (b && !read_mem(addr, b, hdr[1])) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/fms_%u.bin", dir, hdr[1]);
+        FILE *f = fopen(path, "wb");
+        if (f) {
+            fwrite(b, 1, hdr[1], f);
+            fclose(f);
+            fprintf(stderr, "[dcrt] exit label: saved a %u-byte sheet (%u strings) to %s\n", hdr[1], hdr[5], path);
+        }
+    }
+    free(b);
+}
+
 /* One pass over the game's memory blocks. 1 when the sheet was found. */
 static int scan_once(void)
 {
@@ -154,6 +188,18 @@ static int scan_once(void)
                 break;
             const uint8_t *q = buf;
             size_t left = n;
+            if (getenv("DCRT_FMS_DUMP")) {
+                const uint8_t *d = buf;
+                size_t dl = n;
+                while (dl >= 4) {
+                    const uint8_t *h = memmem(d, dl, "FMSB", 4);
+                    if (!h)
+                        break;
+                    dump_sheet(start + at + (uintptr_t)(h - buf));
+                    dl -= (size_t)(h - d) + 1;
+                    d = h + 1;
+                }
+            }
             while (left >= 8) {
                 const uint8_t *hit = memmem(q, left, "FMSB\xe0\xbb\x00\x00", 8);
                 if (!hit)
