@@ -13,10 +13,17 @@ implementations on SDL2 and OpenGL ES.
 of the game. Never commit executables, modules, archives, saves or license
 files; `.gitignore` blocks the usual file types.
 
+> **Not an official PortMaster port.** dcrt is an independent project and is
+> not affiliated with, endorsed by or distributed through PortMaster. For now
+> it only borrows PortMaster's launcher conventions and control mapping
+> (`control.txt`, `gptokeyb`) so it can be started from the Ports menu.
+> Please don't report dcrt issues to the PortMaster team; open them here.
+
 ## Installing the latest release
 
 This is an early test build. It runs the PS Vita version of Dragon's Crown
-on Linux handhelds through PortMaster. It contains **no game files**: you
+on Linux handhelds, launched from the Ports menu with PortMaster's
+launcher scripts. It contains **no game files**: you
 need your own copy of the game.
 
 ### What you need
@@ -171,7 +178,7 @@ GameConsole O30S (RK3326, Mali-G31, 1 GB RAM, dArkOS):
 - [x] Sound: NGS mixer with ATRAC9 voices (LibAtrac9).
 - [x] Input with the Vita's button layout, fonts (ScePvf on FreeType), an
       on-screen keyboard for naming save slots.
-- [x] PortMaster launcher, settings file, and a log with an fps/RAM summary.
+- [x] Ports-menu launcher (using PortMaster's scripts), settings file, and a log with an fps/RAM summary.
 - [ ] Speed: launched from Ports on the O30S, a stage runs at about 21-29
       fps (23.5 on average), and the intro and menus are faster. Cutting the
       renderer's own per-draw cost is in progress.
@@ -211,8 +218,8 @@ cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake
 cmake --build build-armhf
 ```
 
-Run on the device: `./dcrt --run eboot.bin` starts the game (the PortMaster
-launcher in `packaging/` sets the paths); `./dcrt eboot.bin` only maps it
+Run on the device: `./dcrt --run eboot.bin` starts the game (the launcher
+script in `packaging/`, built on PortMaster's scripts, sets the paths); `./dcrt eboot.bin` only maps it
 and reports. `tools/make_release.sh <dcrt> <zip>` builds the pre-release zip.
 
 ## Tests
@@ -248,7 +255,8 @@ BUILD_DIR=build-mix sh tests/run_synthetic.sh
 2. Core HLE: kernel, threads, memory, file IO, Fios2, relocatable modules (done)
 3. Graphics: GXM on GLES, GXP shaders through Vita3K's recompiler (done)
 4. Audio (NGS with ATRAC9 voices), input, video, fonts (ScePvf) (done)
-5. Device tuning and PortMaster packaging (in progress: gameplay speed)
+5. Device tuning and a Ports-menu package that uses PortMaster's launcher
+   (in progress: gameplay speed)
 6. Public release
 
 ## AI assistance
