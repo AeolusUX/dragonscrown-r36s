@@ -21,7 +21,8 @@
  * waits on a game lock held by a thread that is calling NGS can't
  * deadlock.
  *
- * DCRT_NGS=0 turns mixing off (silence), DCRT_NGS_LOG=1 logs voice events.
+ * DCRT_NGS=0 turns mixing off (silence), DCRT_NGS_LOG=1 logs voice events,
+ * DCRT_NGS_LIMITER=0 hard-clips the master output instead of limiting it.
  */
 #include <math.h>
 #include <pthread.h>
@@ -188,6 +189,7 @@ struct Voice {
     int order;
     uint32_t finished_cb, finished_ud;
     int16_t *master_out; /* master buss: granularity stereo s16 */
+    float lim_gain;      /* master buss limiter gain, 0 = not started */
 };
 
 struct Rack {
@@ -219,6 +221,7 @@ static pthread_mutex_t g_lock;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 static int g_log;
 static int g_off;
+static int g_hardclip; /* DCRT_NGS_LIMITER=0: clip the master buss as before */
 
 static void init_once(void)
 {
@@ -240,6 +243,8 @@ static void init_once(void)
     g_log = e && *e && *e != '0';
     e = getenv("DCRT_NGS");
     g_off = e && *e == '0';
+    e = getenv("DCRT_NGS_LIMITER");
+    g_hardclip = e && *e == '0';
 }
 
 static void lock(void)
@@ -1275,8 +1280,11 @@ static void deliver(Voice *src)
         for (int i = 0; i < gran; i++) {
             float l = d[2 * i] + s[2 * i] * m[0][0] + s[2 * i + 1] * m[1][0];
             float r = d[2 * i + 1] + s[2 * i] * m[0][1] + s[2 * i + 1] * m[1][1];
-            d[2 * i] = l < -1.f ? -1.f : l > 1.f ? 1.f : l;
-            d[2 * i + 1] = r < -1.f ? -1.f : r > 1.f ? 1.f : r;
+            /* No clipping between busses: mixing is in float, and only the
+             * master output limits (see M_OUTPUT). Clipping every buss made
+             * loud moments crackle. The bound only keeps runaway values out. */
+            d[2 * i] = l < -64.f ? -64.f : l > 64.f ? 64.f : l;
+            d[2 * i + 1] = r < -64.f ? -64.f : r > 64.f ? 64.f : r;
         }
     }
 }
@@ -1285,6 +1293,35 @@ static int cmp_order(const void *a, const void *b)
 {
     const Voice *x = *(Voice *const *)a, *y = *(Voice *const *)b;
     return x->order - y->order;
+}
+
+/* Master buss to s16. Many loud voices at once can sum past full scale;
+ * clipping that sample by sample crackles loudly. Instead a peak limiter
+ * turns the whole mix down at once when it would go over, and back up over
+ * about 150 ms. Quiet passages are untouched (gain 1). */
+static void master_limit(Voice *v, int gran)
+{
+    const float ceiling = 0.97f;
+    const float rate = (float)v->rack->sys->rate;
+    const float release = 1.f / (0.15f * (rate > 0.f ? rate : 48000.f));
+    float g = v->lim_gain > 0.f ? v->lim_gain : 1.f;
+    for (int i = 0; i < gran; i++) {
+        float l = v->input[2 * i], r = v->input[2 * i + 1];
+        if (!g_hardclip) {
+            const float al = l < 0.f ? -l : l, ar = r < 0.f ? -r : r;
+            const float peak = al > ar ? al : ar;
+            if (peak * g > ceiling)
+                g = ceiling / peak;
+            else
+                g += (1.f - g) * release;
+            l *= g;
+            r *= g;
+        }
+        const float fl = l * 32768.f, fr = r * 32768.f;
+        v->master_out[2 * i] = (int16_t)(fl < -32768.f ? -32768 : fl > 32767.f ? 32767 : (int)fl);
+        v->master_out[2 * i + 1] = (int16_t)(fr < -32768.f ? -32768 : fr > 32767.f ? 32767 : (int)fr);
+    }
+    v->lim_gain = g;
 }
 
 static int hle_sceNgsSystemUpdate(uint32_t sys)
@@ -1354,10 +1391,7 @@ static int hle_sceNgsSystemUpdate(uint32_t sys)
                     }
                     break;
                 case M_OUTPUT:
-                    for (int k = 0; k < gran * 2; k++) {
-                        float f = v->input[k] * 32768.f;
-                        v->master_out[k] = (int16_t)(f < -32768.f ? -32768 : f > 32767.f ? 32767 : (int)f);
-                    }
+                    master_limit(v, gran);
                     break;
                 default:
                     break; /* effects pass the sound through */
