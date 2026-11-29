@@ -30,8 +30,8 @@ need your own copy of the game.
 
 - A handheld with **PortMaster** installed and a GPU with **OpenGL ES 3.1**.
   Tested on the GameConsole O30S (RK3326) with dArkOS. Other RK3326 and
-  RK3566/RK3562 devices running ArkOS, dArkOS, ROCKNIX or AmberELEC should
-  work but are untested.
+  RK3566/RK3562 devices running dArkOS, ROCKNIX or AmberELEC should work
+  but are untested. The firmware needs glibc 2.38 or newer.
 - Your own **decrypted** PS Vita Dragon's Crown, USA version **PCSE00019**
   (see *Preparing your game files* below). An encrypted copy, straight
   from the Vita's memory card, will not start.
@@ -68,7 +68,7 @@ the same folder names and layout.
 1. **Turn the handheld off** and put its SD card in your PC. (With two
    cards, use the one that holds your games.)
 2. **Find the ports folder.** It is the folder that already holds the `.sh`
-   files of your other PortMaster ports. On ArkOS and dArkOS it is `ports`
+   files of your other PortMaster ports. On dArkOS it is `ports`
    on the `EASYROMS` drive. On ROCKNIX and AmberELEC it is `roms/ports`.
 3. **Unzip the release zip into that folder.** You should now have:
    ```
@@ -82,8 +82,8 @@ the same folder names and layout.
        ...
    ```
    Don't unzip it into a subfolder of its own (no `ports/dragonscrown-.../`).
-4. **Copy the game in.** Open `ports/dragonscrown/gamedata` (on ArkOS and
-   dArkOS: `EASYROMS/ports/dragonscrown/gamedata`). Copy everything
+4. **Copy the game in.** Open `ports/dragonscrown/gamedata` (on dArkOS:
+   `EASYROMS/ports/dragonscrown/gamedata`). Copy everything
    *inside* your decrypted PCSE00019 folder into it, so that you have:
    ```
    ports/dragonscrown/gamedata/
@@ -96,7 +96,7 @@ the same folder names and layout.
    like.
 5. **Eject the card safely** in your PC, then put it back in the handheld
    and start it. If the game doesn't show
-   up under Ports, refresh the games list (on ArkOS/dArkOS: Start, then
+   up under Ports, refresh the games list (on dArkOS: Start, then
    Game Settings, then Update Gamelists) or restart EmulationStation.
 6. **Start "Dragons Crown" from Ports.** The first start takes longer while
    shaders are prepared; later starts are quicker.
@@ -154,9 +154,10 @@ Your `gamedata`, `save` and `settings.txt` are kept.
 
 ### If something goes wrong
 
+- **A "Game files missing" message:** `gamedata/eboot.bin` wasn't found, so
+  step 4 put the files in the wrong place.
 - **Back to the menu straight away:** open `ports/dragonscrown/log.txt`.
-  "gamedata/eboot.bin not found" means step 4 put the files in the wrong
-  place. "segment ... is encrypted; decrypt the game first" means
+  "segment ... is encrypted; decrypt the game first" means
   `eboot.bin` is still encrypted (for example from a NoNpDrm dump): copy
   in the FAGDec-decrypted files. An OpenGL ES error means the device's GPU
   driver isn't supported.

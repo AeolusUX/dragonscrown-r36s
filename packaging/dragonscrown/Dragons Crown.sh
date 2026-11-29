@@ -49,14 +49,15 @@ if grep -q '^performance=0' "$GAMEDIR/settings.txt"; then
   export DCRT_PERFORMANCE=0
 fi
 
+if [ ! -f gamedata/eboot.bin ]; then
+  pm_show_error "Copy your own decrypted Dragon's Crown (PCSE00019) files into ports/dragonscrown/gamedata, so that gamedata/eboot.bin exists, then launch the game again." --title "Game files missing" --type warning
+  exit 1
+fi
+
 $GPTOKEYB "dcrt" &
 pm_platform_helper "$GAMEDIR/dcrt"
 
-if [ ! -f gamedata/eboot.bin ]; then
-  echo "ERROR: gamedata/eboot.bin not found. Copy your decrypted Dragon's Crown files into $GAMEDIR/gamedata (see README.md)."
-else
-  ./dcrt --run gamedata/eboot.bin
-  echo "=== dcrt exited with code $? ==="
-fi
+./dcrt --run gamedata/eboot.bin
+echo "=== dcrt exited with code $? ==="
 
 pm_finish

@@ -12,17 +12,23 @@ Saves are backed up to `dragonscrown/save-backups` before the game saves (last 1
 
 ## Controls
 
-The buttons keep the Vita's positions: A is Circle, B is Cross, X is Triangle and Y is Square.
+The buttons keep the Vita's positions.
 
-| Button | Vita button |
+| Button | Action |
 |--|--|
-|D-pad / Left stick|D-pad / Left stick|
-|Right stick|Right stick|
-|A / B / X / Y|Circle / Cross / Triangle / Square|
-|L1 / R1|L / R|
-|Select / Start|Select / Start|
-|Select + Start|Quit|
-|Select + L1 + R1 (hold 1 s)|Back up the save|
+| D-pad | Vita D-pad |
+| Left stick | Vita left stick |
+| Right stick | Vita right stick |
+| A | Circle |
+| B | Cross |
+| X | Triangle |
+| Y | Square |
+| L1 | L |
+| R1 | R |
+| Select | Select |
+| Start | Start |
+| Select + Start | Quit |
+| Select + L1 + R1 (hold 1 s) | Back up the save |
 
 There is no touch screen, so touch controls are not available.
 
@@ -35,4 +41,20 @@ There is no touch screen, so touch controls are not available.
 
 ## Reporting problems
 
-Each launch writes `dragonscrown/log.txt`: your device, firmware, RAM, the runtime build, any errors, and an fps and RAM summary when the game exits (also saved alone in `dragonscrown/perf.txt`). Quit with Select + Start so the summary is written, then attach `log.txt` to your GitHub issue and say which part of the game you were in. The log has no game data in it.
+Each launch writes `dragonscrown/log.txt`: your device, firmware, RAM, the runtime build, any errors, and an fps and RAM summary when the game exits (also saved alone in `dragonscrown/perf.txt`). Quit with Select + Start so the summary is written, then attach `log.txt` to a new issue at https://github.com/AeolusUX/dragonscrown-r36s/issues and say which part of the game you were in. The log has no game data in it.
+
+## Compile
+
+dcrt is built for armhf with a cross compiler on Ubuntu 24.04 (the same steps as the release workflow). Replace the tag with the release you want to rebuild.
+
+```bash
+sudo dpkg --add-architecture armhf
+sudo apt-get update
+sudo apt-get install -y cmake gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf zlib1g-dev:armhf libsdl2-dev:armhf libgles-dev:armhf libfreetype-dev:armhf
+git clone --recurse-submodules --branch v0.2.0-pre https://github.com/AeolusUX/dragonscrown-r36s.git
+cd dragonscrown-r36s
+cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake
+cmake --build build-armhf -j
+```
+
+The result is `build-armhf/dcrt`.
