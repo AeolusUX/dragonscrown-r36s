@@ -20,7 +20,12 @@ static int hle_ok(void) { return 0; }
 /* DCRT_AUTOPRESS=12:cross,20.5:down,25:cross (testing without a person):
  * presses each button for 0.2 s at that many seconds after the first pad
  * read; 30:right:4 holds it for 4 s instead. Names: cross circle square
- * triangle start select up down left right l r. */
+ * triangle start select up down left right l r, and sleft sright sup sdown
+ * for the left stick pushed all the way. */
+#define STICK_LEFT 0x80000000u
+#define STICK_RIGHT 0x40000000u
+#define STICK_UP 0x20000000u
+#define STICK_DOWN 0x10000000u
 static uint32_t autopress_buttons(uint64_t now_us)
 {
     static int parsed;
@@ -35,6 +40,7 @@ static uint32_t autopress_buttons(uint64_t now_us)
             {"cross", 0x4000}, {"circle", 0x2000}, {"square", 0x8000}, {"triangle", 0x1000},
             {"start", 0x0008}, {"select", 0x0001}, {"up", 0x0010}, {"down", 0x0040},
             {"left", 0x0080}, {"right", 0x0020}, {"l", 0x0100}, {"r", 0x0200},
+            {"sleft", STICK_LEFT}, {"sright", STICK_RIGHT}, {"sup", STICK_UP}, {"sdown", STICK_DOWN},
         };
         while (v && *v && nev < 64) {
             char *end;
@@ -87,7 +93,16 @@ static int hle_sceCtrlReadBufferPositive(int port, uint8_t *pad, int count)
     uint64_t stamp = (uint64_t)ts.tv_sec * 1000000u + ts.tv_nsec / 1000u;
     VideoPad st;
     video_read_pad(&st);
-    st.buttons |= autopress_buttons(stamp);
+    const uint32_t ap = autopress_buttons(stamp);
+    st.buttons |= ap & 0xffffu;
+    if (ap & STICK_LEFT)
+        st.lx = 0;
+    if (ap & STICK_RIGHT)
+        st.lx = 255;
+    if (ap & STICK_UP)
+        st.ly = 0;
+    if (ap & STICK_DOWN)
+        st.ly = 255;
     for (int i = 0; i < count; i++) {
         uint8_t *d = pad + 0x20 * i;
         memset(d, 0, 0x20);
