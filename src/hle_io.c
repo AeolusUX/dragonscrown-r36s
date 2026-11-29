@@ -175,6 +175,12 @@ static int slot_path(unsigned slot, char *host, size_t len)
     return map_path(vita, host, len);
 }
 
+/* For other modules (ScePvf user font files). 0 on success. */
+int hle_map_path(const char *vita, char *host, size_t len)
+{
+    return map_path(vita, host, len);
+}
+
 /* Creates every missing parent folder of `path`. */
 static void make_parents(const char *path)
 {

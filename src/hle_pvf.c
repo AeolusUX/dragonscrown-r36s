@@ -10,12 +10,14 @@
  * Structure layouts follow vita-headers' psp2/pvf.h (MIT).
  */
 #include <dlfcn.h>
+#include <dirent.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -80,6 +82,7 @@ typedef struct {
 typedef struct {
     Lib *lib;
     FT_Face face; /* NULL: blank glyphs */
+    FT_Face cur;  /* the face the last glyph was rendered with */
     float hsize, vsize;
 } Font;
 
@@ -151,17 +154,68 @@ static FT_Face load_face(void)
  * fit in one em, as it does in the Vita's own fonts. Desktop fonts such as
  * DejaVu span about 1.16 em, which cut off the tails of g, j, p, q and y,
  * so they are scaled down to fit. */
-static void set_size(Font *f)
+static void size_face(Font *f, FT_Face fc)
 {
-    if (!f->face)
-        return;
     float k = 1.f;
-    const FT_Face fc = f->face;
     const int span = (int)fc->ascender - (int)fc->descender;
     if (fc->units_per_EM && span > (int)fc->units_per_EM)
         k = (float)fc->units_per_EM / (float)span;
     p_FT_Set_Char_Size(fc, (FT_F26Dot6)lroundf(f->hsize * k * 64), (FT_F26Dot6)lroundf(f->vsize * k * 64),
                        (FT_UInt)lroundf(f->lib->hres), (FT_UInt)lroundf(f->lib->vres));
+}
+
+static void set_size(Font *f)
+{
+    if (f->face)
+        size_face(f, f->face);
+}
+
+/* Fonts for characters the main font lacks (Chinese, Japanese, Korean in
+ * the Asian release): the game's own font files in app0 (PCSH00050 ships
+ * AsiaSDNRM-SONY.ttf), then system CJK fonts. Without them a desktop font
+ * draws its "missing" box for every such character. */
+#define MAX_FALLBACK 4
+static FT_Face g_fallback[MAX_FALLBACK];
+static int g_nfallback = -1;
+
+static void add_fallback(const char *path)
+{
+    FT_Face f = NULL;
+    if (g_nfallback < MAX_FALLBACK && !p_FT_New_Face(g_ft, path, 0, &f)) {
+        g_fallback[g_nfallback++] = f;
+        fprintf(stderr, "[dcrt] pvf: fallback font %s (%ld glyphs)\n", path, (long)f->num_glyphs);
+    }
+}
+
+static void load_fallbacks(void)
+{
+    if (g_nfallback >= 0 || !ft_ready())
+        return;
+    g_nfallback = 0;
+    const char *app0 = hle_app0_dir();
+    DIR *d = app0 ? opendir(app0) : NULL;
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            const size_t n = strlen(e->d_name);
+            if (n > 4 && (!strcasecmp(e->d_name + n - 4, ".ttf") || !strcasecmp(e->d_name + n - 4, ".otf") ||
+                          !strcasecmp(e->d_name + n - 4, ".ttc"))) {
+                char path[1024];
+                snprintf(path, sizeof path, "%s/%s", app0, e->d_name);
+                add_fallback(path);
+            }
+        }
+        closedir(d);
+    }
+    static const char *const sys[] = {
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/wqy-microhei/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    };
+    for (size_t i = 0; i < sizeof(sys) / sizeof(sys[0]); i++)
+        add_fallback(sys[i]);
 }
 
 static void set_err(int32_t *err, int32_t v)
@@ -247,6 +301,41 @@ static uint32_t hle_scePvfOpenDefaultLatinFontOnSharedMemory(uint32_t lib, int32
     return open_font(lib, err);
 }
 
+/* A font file the game names (PCSH00050 opens its own Asian font this
+ * way). Falls back to the default font if it can't be loaded. */
+static uint32_t open_user_file(uint32_t lib, const char *path, int32_t sub, int32_t *err)
+{
+    char host[1024];
+    FT_Face face = NULL;
+    if (path && ft_ready() && !hle_map_path(path, host, sizeof host) &&
+        !p_FT_New_Face(g_ft, host, sub > 0 ? sub : 0, &face))
+        fprintf(stderr, "[dcrt] pvf: user font %s\n", host);
+    else
+        fprintf(stderr, "[dcrt] pvf: user font %s not loaded, default font instead\n", path ? path : "?");
+    const uint32_t id = open_font(lib, err);
+    Font *f = (Font *)(uintptr_t)id;
+    if (f && face) {
+        pthread_mutex_lock(&g_lock);
+        if (f->face)
+            p_FT_Done_Face(f->face);
+        f->face = face;
+        set_size(f);
+        pthread_mutex_unlock(&g_lock);
+    }
+    return id;
+}
+
+static uint32_t hle_scePvfOpenUserFile(uint32_t lib, const char *path, uint32_t mode, int32_t *err)
+{
+    return open_user_file(lib, path, 0, err);
+}
+
+static uint32_t hle_scePvfOpenUserFileWithSubfontIndex(uint32_t lib, const char *path, uint32_t mode, int32_t sub,
+                                                       int32_t *err)
+{
+    return open_user_file(lib, path, sub, err);
+}
+
 static int hle_scePvfClose(uint32_t font)
 {
     Font *f = (Font *)(uintptr_t)font;
@@ -327,18 +416,30 @@ static int hle_scePvfGetFontInfo(uint32_t font, FontInfo *info)
 /* Renders code into the face's glyph slot. 0 when there is no such glyph. */
 static int render(Font *f, uint16_t code)
 {
-    if (!f->face)
-        return 0;
-    if (p_FT_Load_Char(f->face, code, FT_LOAD_RENDER))
-        return 0;
-    return 1;
+    f->cur = NULL;
+    if (f->face && (code < 0x80 || p_FT_Get_Char_Index(f->face, code))) {
+        if (p_FT_Load_Char(f->face, code, FT_LOAD_RENDER))
+            return 0;
+        f->cur = f->face;
+        return 1;
+    }
+    load_fallbacks();
+    for (int i = 0; i < g_nfallback; i++)
+        if (p_FT_Get_Char_Index(g_fallback[i], code)) {
+            size_face(f, g_fallback[i]);
+            if (p_FT_Load_Char(g_fallback[i], code, FT_LOAD_RENDER))
+                return 0;
+            f->cur = g_fallback[i];
+            return 1;
+        }
+    return 0; /* blank, not the missing-glyph box */
 }
 
 static void char_info(Font *f, uint16_t code, CharInfo *ci)
 {
     memset(ci, 0, sizeof(*ci));
     if (render(f, code)) {
-        const FT_GlyphSlot g = f->face->glyph;
+        const FT_GlyphSlot g = f->cur->glyph;
         ci->bitmap_width = g->bitmap.width;
         ci->bitmap_height = g->bitmap.rows;
         ci->bitmap_pitch = g->bitmap.width;
@@ -346,8 +447,8 @@ static void char_info(Font *f, uint16_t code, CharInfo *ci)
         ci->bitmap_top = g->bitmap_top;
         ci->m.width64 = (uint32_t)g->metrics.width;
         ci->m.height64 = (uint32_t)g->metrics.height;
-        ci->m.ascender64 = (int32_t)f->face->size->metrics.ascender;
-        ci->m.descender64 = (int32_t)f->face->size->metrics.descender;
+        ci->m.ascender64 = (int32_t)f->cur->size->metrics.ascender;
+        ci->m.descender64 = (int32_t)f->cur->size->metrics.descender;
         ci->m.hbx64 = (int32_t)g->metrics.horiBearingX;
         ci->m.hby64 = (int32_t)g->metrics.horiBearingY;
         ci->m.vbx64 = (int32_t)g->metrics.vertBearingX;
@@ -400,7 +501,7 @@ static int hle_scePvfGetCharGlyphImage(uint32_t font, uint16_t code, const Image
         pthread_mutex_unlock(&g_lock);
         return 0;
     }
-    const FT_Bitmap *bm = &f->face->glyph->bitmap;
+    const FT_Bitmap *bm = &f->cur->glyph->bitmap;
     uint8_t *dst = (uint8_t *)(uintptr_t)ib->buffer;
     {
         /* The first few glyph requests, to check the layout on devices. */
@@ -413,7 +514,7 @@ static int hle_scePvfGetCharGlyphImage(uint32_t font, uint16_t code, const Image
      * 20.98 in a 22x22 cell), so the bitmap's corner is offset by the
      * glyph's bearings. Drawing the corner at the pen left only the top row
      * of each letter inside the cell: lines and dots. */
-    const FT_GlyphSlot gs = f->face->glyph;
+    const FT_GlyphSlot gs = f->cur->glyph;
     const int x0 = ((ib->x64 + 32) >> 6) + gs->bitmap_left, y0 = ((ib->y64 + 32) >> 6) - gs->bitmap_top;
     for (unsigned y = 0; y < bm->rows; y++) {
         const int dy = y0 + (int)y;
@@ -474,6 +575,8 @@ const HleNamed hle_pvf_table[] = {
     HLE("ScePvf", scePvfPixelToPointV),
     HLE("ScePvf", scePvfOpen),
     HLE("ScePvf", scePvfOpenDefaultLatinFontOnSharedMemory),
+    HLE("ScePvf", scePvfOpenUserFile),
+    HLE("ScePvf", scePvfOpenUserFileWithSubfontIndex),
     HLE("ScePvf", scePvfClose),
     HLE("ScePvf", scePvfSetCharSize),
     HLE("ScePvf", scePvfGetFontInfo),
@@ -507,9 +610,23 @@ int pvf_ui_text(uint8_t *rgba, int w, int h, int x, int y, int px,
     }
     int pen = x;
     for (int i = 0; i < n && text[i]; i++) {
-        if (p_FT_Load_Char(f, text[i], FT_LOAD_RENDER))
+        FT_Face use = f;
+        if (text[i] >= 0x80 && !p_FT_Get_Char_Index(f, text[i])) {
+            /* Not in the main font (Chinese, Japanese, Korean): use a
+             * fallback font instead of drawing the missing-glyph box. */
+            load_fallbacks();
+            use = NULL;
+            for (int k = 0; k < g_nfallback && !use; k++)
+                if (p_FT_Get_Char_Index(g_fallback[k], text[i])) {
+                    use = g_fallback[k];
+                    p_FT_Set_Char_Size(use, 0, px * 64, 72, 72);
+                }
+            if (!use)
+                continue;
+        }
+        if (p_FT_Load_Char(use, text[i], FT_LOAD_RENDER))
             continue;
-        const FT_GlyphSlot g = f->glyph;
+        const FT_GlyphSlot g = use->glyph;
         const FT_Bitmap *bm = &g->bitmap;
         if (rgba)
             for (unsigned r = 0; r < bm->rows; r++) {
