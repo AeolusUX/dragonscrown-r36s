@@ -3,6 +3,9 @@
 #include "video.h"
 
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <sys/ioctl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -516,6 +519,85 @@ static void *manual_backup(void *arg)
     return NULL;
 }
 
+/* Face buttons read straight from the kernel input device, by key code, for
+ * pads whose SDL mapping gets them wrong. The RG CubeXX under Knulli reports
+ * right/bottom/top/left as BTN_C/BTN_EAST/BTN_NORTH/BTN_SOUTH (306/305/307/
+ * 304), which PortMaster's mapping does not match. DCRT_FACE_CODES=r,b,t,l
+ * (key codes of the right, bottom, top and left buttons) sets them for any
+ * pad; DCRT_FACE_CODES=off turns this off. */
+static int g_face_fd = -2;
+static int g_face_codes[4];
+
+static int bit_set(const unsigned long *bits, int n)
+{
+    return (bits[n / (8 * sizeof(long))] >> (n % (8 * sizeof(long)))) & 1;
+}
+
+static void face_open(const char *pad_name)
+{
+    g_face_fd = -1;
+    const char *env = getenv("DCRT_FACE_CODES");
+    if (env && strcmp(env, "off") == 0)
+        return;
+    int c[4];
+    if (env && sscanf(env, "%d,%d,%d,%d", &c[0], &c[1], &c[2], &c[3]) == 4) {
+    } else if (pad_name && strstr(pad_name, "RG CubeXX")) {
+        c[0] = BTN_C; c[1] = BTN_EAST; c[2] = BTN_NORTH; c[3] = BTN_SOUTH;
+    } else {
+        return;
+    }
+    for (int i = 0; i < 4; i++)
+        if (c[i] <= 0 || c[i] >= KEY_MAX)
+            return;
+    for (int n = 0; n < 32; n++) {
+        char path[32], name[128] = "";
+        snprintf(path, sizeof(path), "/dev/input/event%d", n);
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1] = {0};
+        ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
+        int ok = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0;
+        for (int i = 0; ok && i < 4; i++)
+            ok = bit_set(keys, c[i]);
+        /* With a known pad, also require its name, so a keyboard with the
+         * same codes is not taken. */
+        if (ok && pad_name && !env && strcmp(name, pad_name) != 0)
+            ok = 0;
+        if (ok) {
+            memcpy(g_face_codes, c, sizeof(c));
+            g_face_fd = fd;
+            fprintf(stderr, "[dcrt] input: face buttons from %s (%s), codes %d %d %d %d\n",
+                    path, name, c[0], c[1], c[2], c[3]);
+            return;
+        }
+        close(fd);
+    }
+    fprintf(stderr, "[dcrt] input: no input device with face codes %d %d %d %d\n", c[0], c[1],
+            c[2], c[3]);
+}
+
+/* The four face buttons as Vita bits, or -1 when not in use. */
+static int face_read(void)
+{
+    if (g_face_fd < 0)
+        return -1;
+    struct input_event ev[32];
+    while (read(g_face_fd, ev, sizeof(ev)) > 0) {
+        /* only the key state matters; drain the queue */
+    }
+    unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1] = {0};
+    if (ioctl(g_face_fd, EVIOCGKEY(sizeof(keys)), keys) < 0)
+        return -1;
+    static const uint32_t vita[4] = {0x2000 /* Circle */, 0x4000 /* Cross */,
+                                     0x1000 /* Triangle */, 0x8000 /* Square */};
+    int b = 0;
+    for (int i = 0; i < 4; i++)
+        if (bit_set(keys, g_face_codes[i]))
+            b |= (int)vita[i];
+    return b;
+}
+
 static uint8_t axis8(Sint16 v) { return (uint8_t)((v + 32768) >> 8); }
 
 /* Must run with g_lock held. */
@@ -556,6 +638,11 @@ static void pump(void)
         for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); i++)
             if (p_SDL_GameControllerGetButton(g_pad, map[i].sdl))
                 b |= map[i].vita;
+        if (g_face_fd == -2)
+            face_open(p_SDL_GameControllerName(g_pad));
+        int face = face_read();
+        if (face >= 0)
+            b = (b & ~(uint32_t)(B_CIRCLE | B_CROSS | B_TRIANGLE | B_SQUARE)) | (uint32_t)face;
         /* With DCRT_TRACE_INPUT, also print the raw joystick buttons, to
          * check a device's mapping (bN as in SDL_GAMECONTROLLERCONFIG). */
         if (getenv("DCRT_TRACE_INPUT")) {
