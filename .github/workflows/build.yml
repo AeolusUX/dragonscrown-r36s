@@ -34,7 +34,7 @@ jobs:
           path: |
             build-armhf/dcrt
             build-glibc228/dcrt-glibc2.28
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
       - name: Synthetic test under qemu-arm
         run: |
