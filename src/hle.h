@@ -6,6 +6,7 @@
 #ifndef DC_HLE_H
 #define DC_HLE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
@@ -55,6 +56,7 @@ typedef int32_t SceUID;
 
 /* Host directory that stands in for app0: (the game folder). */
 const char *hle_app0_dir(void);
+int hle_map_path(const char *vita, char *host, size_t len);
 /* Host directory for savedata0: and ux0:data. */
 const char *hle_save_dir(void);
 /* Snapshot of the game's memory blocks (hle_kernel.c). */

@@ -21,7 +21,8 @@
 #include <set>
 #include "gxm.h"
 
-extern "C" void dcrt_audio_summary(char *out, size_t size);
+// In hle_audio.c; weak so the desktop renderer test links without it.
+extern "C" __attribute__((weak)) void dcrt_audio_summary(char *out, size_t size);
 
 #include <algorithm>
 #include <array>
@@ -3742,8 +3743,9 @@ void summary(const char *why) {
     add("[dcrt] perf RAM: peak RSS %ld MB, lowest available %ld MB, total %ld MB\n", hwm_kb / 1024,
         avail_min_kb / 1024, total_kb / 1024);
     {
-        char a[320];
-        dcrt_audio_summary(a, sizeof a);
+        char a[320] = "";
+        if (dcrt_audio_summary)
+            dcrt_audio_summary(a, sizeof a);
         add("%s", a);
     }
     std::fputs(out, stderr);
