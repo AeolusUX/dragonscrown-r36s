@@ -57,6 +57,8 @@ mkdir -p "$DCRT_SAVE"
 if grep -q '^performance=0' "$GAMEDIR/settings.txt"; then
   export DCRT_PERFORMANCE=0
 fi
+# trace_input=1 in settings.txt logs every button press, for mapping bugs.
+grep -q '^trace_input=1' "$GAMEDIR/settings.txt" && export DCRT_TRACE_INPUT=1
 
 if [ ! -f gamedata/eboot.bin ]; then
   pm_show_error "Copy your own decrypted Dragon's Crown (PCSE00019) files into ports/dragonscrown/gamedata, so that gamedata/eboot.bin exists, then launch the game again." --title "Game files missing" --type warning

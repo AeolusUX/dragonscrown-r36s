@@ -39,7 +39,10 @@
     X(char *, SDL_GameControllerMapping, (SDL_GameController *))            \
     X(void, SDL_free, (void *))                                             \
     X(SDL_RWops *, SDL_RWFromFile, (const char *, const char *))            \
-    X(const Uint8 *, SDL_GetKeyboardState, (int *))
+    X(const Uint8 *, SDL_GetKeyboardState, (int *))                        \
+    X(SDL_Joystick *, SDL_GameControllerGetJoystick, (SDL_GameController *)) \
+    X(int, SDL_JoystickNumButtons, (SDL_Joystick *))                        \
+    X(Uint8, SDL_JoystickGetButton, (SDL_Joystick *, int))
 
 #define X(ret, name, args) static ret(*p_##name) args;
 SDL_FUNCS(X)
@@ -553,6 +556,26 @@ static void pump(void)
         for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); i++)
             if (p_SDL_GameControllerGetButton(g_pad, map[i].sdl))
                 b |= map[i].vita;
+        /* With DCRT_TRACE_INPUT, also print the raw joystick buttons, to
+         * check a device's mapping (bN as in SDL_GAMECONTROLLERCONFIG). */
+        if (getenv("DCRT_TRACE_INPUT")) {
+            static uint64_t last_raw;
+            uint64_t raw = 0;
+            SDL_Joystick *js = p_SDL_GameControllerGetJoystick(g_pad);
+            int n = js ? p_SDL_JoystickNumButtons(js) : 0;
+            for (int i = 0; i < n && i < 64; i++)
+                if (p_SDL_JoystickGetButton(js, i))
+                    raw |= 1ull << i;
+            if (raw != last_raw) {
+                char list[256] = "";
+                size_t len = 0;
+                for (int i = 0; i < 64 && len < sizeof(list) - 6; i++)
+                    if (raw & (1ull << i))
+                        len += (size_t)snprintf(list + len, sizeof(list) - len, " b%d", i);
+                fprintf(stderr, "[dcrt] input: raw buttons held:%s\n", raw ? list : " none");
+                last_raw = raw;
+            }
+        }
         s.lx = axis8(p_SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_LEFTX));
         s.ly = axis8(p_SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_LEFTY));
         s.rx = axis8(p_SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_RIGHTX));
