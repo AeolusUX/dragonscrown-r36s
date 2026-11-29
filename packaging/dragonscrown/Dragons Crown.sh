@@ -69,6 +69,25 @@ if grep -q '^performance=0' "$GAMEDIR/settings.txt"; then
 fi
 # trace_input=1 in settings.txt logs every button press, for mapping bugs.
 grep -q '^trace_input=1' "$GAMEDIR/settings.txt" && export DCRT_TRACE_INPUT=1
+# audio_buffer=N sets the sound device buffer in frames (default 1024;
+# try 2048 or 4096 if the sound crackles). audio_dump=1 records the game's
+# sound to audio.wav (first 5 minutes) for bug reports.
+ab=$(sed -n 's/^audio_buffer=\([0-9][0-9]*\).*/\1/p' "$GAMEDIR/settings.txt" | tail -n 1)
+[ -n "$ab" ] && export DCRT_AUDIO_SAMPLES="$ab"
+grep -q '^audio_dump=1' "$GAMEDIR/settings.txt" && export DCRT_AUDIO_DUMP="$GAMEDIR/audio.wav"
+# Text needs a TrueType font. dcrt knows the usual system paths; on systems
+# without them (EmuELEC) take the first sans font found here.
+if [ -z "$DCRT_FONT" ] && [ ! -f font.ttf ] && [ ! -f font.otf ]; then
+  for f in /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/liberation/LiberationSans-Regular.ttf; do
+    [ -f "$f" ] && break
+    f=
+  done
+  if [ -z "$f" ]; then
+    f=$(find /usr/share/fonts /usr/share/kodi/media/Fonts /usr/share/emulationstation /usr/config/emulationstation "$controlfolder" -maxdepth 5 -iname '*sans*.ttf' 2>/dev/null | grep -iv 'bold\|italic\|oblique\|mono\|cjk' | head -n 1)
+    [ -n "$f" ] && export DCRT_FONT="$f"
+  fi
+  echo "font: ${f:-none found}"
+fi
 
 if [ ! -f gamedata/eboot.bin ]; then
   pm_show_error "Copy your own decrypted Dragon's Crown (PCSE00019) files into ports/dragonscrown/gamedata, so that gamedata/eboot.bin exists, then launch the game again." --title "Game files missing" --type warning

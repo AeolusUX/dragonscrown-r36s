@@ -7,6 +7,11 @@
  *
  * DCRT_AUDIO=0 turns real output off (timing only). DCRT_AUDIO_STATS=1
  * logs the peak and RMS level of port 0 every five seconds.
+ * DCRT_AUDIO_SAMPLES=n sets the SDL device buffer (default 1024 frames),
+ * DCRT_AUDIO_QUEUE_MS=n how much may wait in the queue (default 85 ms).
+ * DCRT_AUDIO_DUMP=file.wav records port 0 as it is queued (up to 5 min).
+ * The perf summary gets an audio line: how often the queue ran dry (SDL
+ * then plays silence) and how fast the game produced sound.
  */
 #include <dlfcn.h>
 #include <math.h>
@@ -41,6 +46,98 @@ typedef struct {
 } Port;
 
 static Port g_ports[AUDIO_MAX_PORTS];
+
+/* Port 0 statistics for the perf summary. */
+static struct {
+    uint64_t buffers, frames, starved, low;
+    uint32_t min_ms;
+    struct timespec t0, t1;
+    int freq, dev_samples, queue_ms;
+} g_st = {.min_ms = 0xffffffffu};
+static FILE *g_dump;
+static uint32_t g_dump_bytes;
+
+static double ts_sec(struct timespec a, struct timespec b)
+{
+    return (double)(b.tv_sec - a.tv_sec) + (double)(b.tv_nsec - a.tv_nsec) * 1e-9;
+}
+
+static int env_int(const char *name, int def, int lo, int hi)
+{
+    const char *e = getenv(name);
+    if (!e || !*e)
+        return def;
+    int v = atoi(e);
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+static void put32(uint8_t *b, uint32_t v)
+{
+    b[0] = (uint8_t)v; b[1] = (uint8_t)(v >> 8); b[2] = (uint8_t)(v >> 16); b[3] = (uint8_t)(v >> 24);
+}
+
+static void dump_header(FILE *f, int freq, int ch, uint32_t data)
+{
+    uint8_t h[44] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0};
+    h[22] = (uint8_t)ch;
+    put32(h + 4, 36 + data);
+    put32(h + 24, (uint32_t)freq);
+    put32(h + 28, (uint32_t)(freq * ch * 2));
+    h[32] = (uint8_t)(ch * 2);
+    h[34] = 16;
+    memcpy(h + 36, "data", 4);
+    put32(h + 40, data);
+    fseek(f, 0, SEEK_SET);
+    fwrite(h, 1, sizeof h, f);
+    fseek(f, 0, SEEK_END);
+}
+
+static void dump_write(const Port *p, const int16_t *buf, uint32_t bytes)
+{
+    static int tried;
+    if (!tried) {
+        tried = 1;
+        const char *e = getenv("DCRT_AUDIO_DUMP");
+        if (e && *e && (g_dump = fopen(e, "wb"))) {
+            dump_header(g_dump, (int)p->freq, p->channels, 0);
+            fprintf(stderr, "[dcrt] audio: recording port 0 to %s\n", e);
+        }
+    }
+    if (!g_dump)
+        return;
+    if (g_dump_bytes + bytes > p->freq * (uint32_t)p->channels * 2u * 300u) {
+        dump_header(g_dump, (int)p->freq, p->channels, g_dump_bytes);
+        fclose(g_dump);
+        g_dump = NULL;
+        fprintf(stderr, "[dcrt] audio: recording done (5 min)\n");
+        return;
+    }
+    fwrite(buf, 1, bytes, g_dump);
+    g_dump_bytes += bytes;
+    if ((g_dump_bytes & 0xfffff) < bytes) { /* keep the header current about every MB */
+        dump_header(g_dump, (int)p->freq, p->channels, g_dump_bytes);
+        fflush(g_dump);
+    }
+}
+
+void dcrt_audio_summary(char *out, size_t size)
+{
+    out[0] = 0;
+    if (!g_st.buffers || !g_st.freq)
+        return;
+    if (g_dump) {
+        const Port *p = &g_ports[0];
+        dump_header(g_dump, g_st.freq, p->channels ? p->channels : 2, g_dump_bytes);
+        fflush(g_dump);
+    }
+    const double secs = ts_sec(g_st.t0, g_st.t1);
+    snprintf(out, size,
+             "[dcrt] perf audio: %d-frame device buffer, %d ms queue; sound made at %.1f%% of real time; "
+             "queue ran dry %llu times, under a quarter full %llu times, lowest %u ms\n",
+             g_st.dev_samples, g_st.queue_ms, secs > 0 ? 100.0 * (double)g_st.frames / (secs * g_st.freq) : 0.0,
+             (unsigned long long)g_st.starved, (unsigned long long)g_st.low,
+             g_st.min_ms == 0xffffffffu ? 0 : g_st.min_ms);
+}
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int (*p_SDL_InitSubSystem)(Uint32);
@@ -102,13 +199,18 @@ static void open_device(Port *p, int id)
     want.channels = (Uint8)p->channels;
     /* A device buffer of a few game buffers: dArkOS mixes through dmix with
      * 1024-frame periods, and 256 frames ran it dry (crackling). */
-    want.samples = 1024;
+    want.samples = (Uint16)env_int("DCRT_AUDIO_SAMPLES", 1024, 128, 8192);
     p->dev = p_SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (!p->dev) {
         fprintf(stderr, "[dcrt] audio: port %d: no device: %s\n", id, p_SDL_GetError());
         return;
     }
     p_SDL_PauseAudioDevice(p->dev, 0);
+    if (id == 0) {
+        g_st.dev_samples = have.samples;
+        g_st.freq = have.freq;
+        g_st.queue_ms = env_int("DCRT_AUDIO_QUEUE_MS", 85, 20, 1000);
+    }
     fprintf(stderr, "[dcrt] audio: port %d on SDL driver %s: %d Hz, %d channels, format %#x, %d samples\n", id,
             p_SDL_GetCurrentAudioDriver() ? p_SDL_GetCurrentAudioDriver() : "?", have.freq, have.channels,
             have.format, have.samples);
@@ -228,13 +330,33 @@ static int hle_sceAudioOutOutput(int id, const int16_t *buf)
         p->mix[i] = (int16_t)(((int32_t)buf[i] * v) >> 15);
     }
     uint32_t bytes = n * sizeof(int16_t);
-    p_SDL_QueueAudio(p->dev, p->mix, bytes);
-    /* Block while more than four device buffers (4096 frames, about 85 ms)
-     * wait, like the Vita's blocking output. SDL pads with silence when
-     * a device buffer can't be filled, and the game's sound thread can
-     * miss its turn for a while on a slow frame, so keep a good margin. */
-    const uint32_t per = (4096 + p->len - 1) / p->len;
+    /* Block while more than about 85 ms (4096 frames at 48 kHz) wait,
+     * like the Vita's blocking output. SDL pads with silence when a device
+     * buffer can't be filled, and the game's sound thread can miss its
+     * turn for a while on a slow frame, so keep a good margin. */
+    const int qms = id == 0 && g_st.queue_ms ? g_st.queue_ms : 85;
+    const uint32_t want = (uint32_t)((uint64_t)p->freq * (uint32_t)qms / 1000u);
+    const uint32_t per = (want + p->len - 1) / p->len;
     const uint32_t keep = bytes * (per > 2 ? per : 2);
+    if (id == 0) {
+        const uint32_t q = p_SDL_GetQueuedAudioSize(p->dev);
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (!g_st.buffers)
+            g_st.t0 = now;
+        else {
+            const uint32_t ms = (uint32_t)((uint64_t)q * 1000u / ((uint64_t)p->freq * (uint32_t)p->channels * 2u));
+            if (ms < g_st.min_ms)
+                g_st.min_ms = ms;
+            g_st.starved += q == 0;
+            g_st.low += q > 0 && q < keep / 4;
+        }
+        g_st.t1 = now;
+        g_st.buffers++;
+        g_st.frames += p->len;
+        dump_write(p, p->mix, bytes);
+    }
+    p_SDL_QueueAudio(p->dev, p->mix, bytes);
     struct timespec ts = {0, 1000000};
     while (p_SDL_GetQueuedAudioSize(p->dev) > keep)
         nanosleep(&ts, NULL);

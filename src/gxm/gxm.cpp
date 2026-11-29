@@ -21,6 +21,8 @@
 #include <set>
 #include "gxm.h"
 
+extern "C" void dcrt_audio_summary(char *out, size_t size);
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -3710,7 +3712,7 @@ void summary(const char *why) {
         return;
     done = true;
     sample_ram();
-    char out[1536];
+    char out[2048];
     int n = 0;
     auto add = [&](const char *fmt, auto... a) {
         if (n < static_cast<int>(sizeof out))
@@ -3739,6 +3741,11 @@ void summary(const char *why) {
     }
     add("[dcrt] perf RAM: peak RSS %ld MB, lowest available %ld MB, total %ld MB\n", hwm_kb / 1024,
         avail_min_kb / 1024, total_kb / 1024);
+    {
+        char a[320];
+        dcrt_audio_summary(a, sizeof a);
+        add("%s", a);
+    }
     std::fputs(out, stderr);
     if (FILE *p = std::fopen("perf.txt", "w")) {
         std::fputs(out, p);

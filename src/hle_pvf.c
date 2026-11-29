@@ -127,6 +127,9 @@ static FT_Face load_face(void)
         "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/opentype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf", /* LibreELEC, EmuELEC */
+        "/usr/share/fonts/TTF/LiberationSans-Regular.ttf",
+        "/usr/share/kodi/media/Fonts/arial.ttf",
     };
     const char *env = getenv("DCRT_FONT");
     FT_Face f = NULL;
