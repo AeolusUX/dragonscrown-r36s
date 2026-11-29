@@ -259,6 +259,13 @@ BUILD_DIR=build-mix sh tests/run_synthetic.sh
    (in progress: gameplay speed)
 6. Public release
 
+## Related tools
+
+- [Apollo Save Tool (PS Vita)](https://github.com/bucanero/apollo-vita) by
+  bucanero: optional Vita homebrew that can export a decrypted save, which
+  you can then bring in with **Import Save**. It is a separate project; no
+  Apollo code is used here.
+
 ## AI assistance
 
 This port was developed with the help of Claude, Anthropic's AI assistant.
