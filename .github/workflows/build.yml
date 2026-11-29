@@ -27,6 +27,8 @@ jobs:
         run: |
           mkdir -p build-mix && cp build/vita-inspect build-armhf/dcrt build-mix/
           BUILD_DIR=build-mix sh tests/run_synthetic.sh
+      - name: Ad hoc matching between two network namespaces
+        run: sudo sh tests/run_adhoc_pair.sh
   renderer:
     # The GXM renderer against Mesa's software OpenGL ES 3.1 (llvmpipe).
     runs-on: ubuntu-24.04

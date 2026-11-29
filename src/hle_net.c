@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Offline replies for networking, PSN, trophies and common dialogs, plus
- * system settings. The handheld version is a single-player offline game:
- * the network is reported as disconnected and the user as signed out of
- * PSN, so the game skips online features. Trophy unlocks are accepted and
+ * system settings. The internet is reported as disconnected and the user
+ * as signed out of PSN, so the game skips online features. Local wireless
+ * play (ad hoc) is in hle_adhoc.c. Trophy unlocks are accepted and
  * ignored for now.
  */
 #define _GNU_SOURCE
@@ -14,6 +14,7 @@
 #include <sys/uio.h>
 
 #include "hle.h"
+#include "hle_adhoc.h"
 #include "guest_patch.h"
 #include "osk.h"
 #include "video.h"
@@ -25,12 +26,6 @@ static int hle_ok(void) { return 0; }
 #define NETCTL_STATE_DISCONNECTED 0
 
 static int hle_sceNetCtlInetGetState(int *state)
-{
-    *state = NETCTL_STATE_DISCONNECTED;
-    return 0;
-}
-
-static int hle_sceNetCtlAdhocGetState(int *state)
 {
     *state = NETCTL_STATE_DISCONNECTED;
     return 0;
@@ -131,11 +126,12 @@ static int hle_sceNpTrophySetupDialogGetResult(int32_t *result)
     return 0;
 }
 
-/* The network check dialog asks the user to connect; we answer as if they
- * cancelled it. */
+/* The network check dialog asks the user to connect. The ad hoc check
+ * succeeds when the handheld has a network address (hle_adhoc.c); any
+ * other check is answered as if the user cancelled it. */
 static int hle_sceNetCheckDialogGetResult(int32_t *result)
 {
-    result[0] = DIALOG_RESULT_USER_CANCELED;
+    result[0] = adhoc_netcheck_ok() ? DIALOG_RESULT_OK : DIALOG_RESULT_USER_CANCELED;
     return 0;
 }
 
@@ -292,7 +288,8 @@ static int hle_sceAppUtilStoreBrowse(const void *param)
  * the store path from the others. */
 static int hle_sceNetCheckDialogInit(const void *param)
 {
-    (void)param;
+    if (adhoc_netcheck_init(param))
+        return 0; /* local play: not one of the title menu rows */
     guest_store_row_netcheck();
     if (getenv("DCRT_TRACE_NETCHECK")) {
         uint32_t marker;
@@ -332,8 +329,6 @@ const HleNamed hle_net_table[] = {
     HLE_AS("SceNetCtl", "sceNetCtlInit", hle_ok),
     HLE_AS("SceNetCtl", "sceNetCtlTerm", hle_ok),
     HLE("SceNetCtl", sceNetCtlInetGetState),
-    HLE("SceNetCtl", sceNetCtlAdhocGetState),
-    HLE_AS("SceNetCtl", "sceNetCtlCheckCallback", hle_ok),
     HLE_AS("SceNpManager", "sceNpInit", hle_ok),
     HLE_AS("SceNpManager", "sceNpTerm", hle_ok),
     HLE("SceNpManager", sceNpGetServiceState),

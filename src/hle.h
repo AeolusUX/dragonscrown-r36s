@@ -37,6 +37,8 @@ extern const HleNamed hle_gxm_table[];
 extern const unsigned hle_gxm_count;
 extern const HleNamed hle_net_table[];
 extern const unsigned hle_net_count;
+extern const HleNamed hle_adhoc_table[];
+extern const unsigned hle_adhoc_count;
 
 void hle_register_all(void);
 
