@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <sys/uio.h>
 
@@ -52,13 +53,53 @@ static int hle_sceNpManagerGetNpId(char *npid)
     return 0;
 }
 
+/* The system language the game is told (SCE_SYSTEM_PARAM_LANG_*), from
+ * DCRT_LANG: a name (english, japanese, korean, chinese = Traditional,
+ * chinese-simplified, french, german, italian, spanish) or the number.
+ * The game picks its text from it where it has more than one: the Asian
+ * release (PCSH00050) shows Traditional Chinese for English and Korean for
+ * Korean. Default English (US). */
+static int system_language(void)
+{
+    static int lang = -1;
+    if (lang >= 0)
+        return lang;
+    static const struct {
+        const char *name;
+        int id;
+    } names[] = {
+        {"japanese", 0}, {"english", 1}, {"french", 2}, {"spanish", 3}, {"german", 4},
+        {"italian", 5}, {"korean", 9}, {"chinese", 10}, {"chinese-traditional", 10},
+        {"chinese-simplified", 11},
+    };
+    lang = 1;
+    const char *v = getenv("DCRT_LANG");
+    if (v && *v) {
+        char *end;
+        long n = strtol(v, &end, 10);
+        if (!*end && n >= 0 && n <= 20) {
+            lang = (int)n;
+        } else {
+            unsigned i = 0;
+            while (i < sizeof(names) / sizeof(names[0]) && strcasecmp(v, names[i].name))
+                i++;
+            if (i < sizeof(names) / sizeof(names[0]))
+                lang = names[i].id;
+            else
+                fprintf(stderr, "[dcrt] language: '%s' not known, using English\n", v);
+        }
+        fprintf(stderr, "[dcrt] language: system language %d\n", lang);
+    }
+    return lang;
+}
+
 /* SceNpCountryCode {char data[2]; char term; char padding[1];} */
 static int hle_sceNpManagerGetAccountRegion(char *country, int *language)
 {
     memset(country, 0, 4);
     memcpy(country, "us", 2);
     if (language)
-        *language = 1; /* English (US) */
+        *language = system_language();
     return 0;
 }
 
@@ -230,13 +271,12 @@ static int hle_sceImeDialogTerm(void)
 #define PARAM_ID_LANG 1
 #define PARAM_ID_ENTER_BUTTON 2
 #define PARAM_ID_USERNAME 3
-#define LANG_ENGLISH_US 1
 #define ENTER_BUTTON_CROSS 1
 
 static int hle_sceAppUtilSystemParamGetInt(int id, int *value)
 {
     switch (id) {
-    case PARAM_ID_LANG: *value = LANG_ENGLISH_US; break;
+    case PARAM_ID_LANG: *value = system_language(); break;
     case PARAM_ID_ENTER_BUTTON: *value = ENTER_BUTTON_CROSS; break;
     default: *value = 0; break;
     }

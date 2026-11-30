@@ -38,6 +38,7 @@ There is no touch screen, so touch controls are not available.
 
 - `performance=1` (default): renders at a lower resolution for more speed.
 - `performance=0`: sharper picture, slower.
+- `language=korean`: Korean text on the Asian release (PCSH00050), which otherwise shows Traditional Chinese. The US release has English text only.
 
 ## Reporting problems
 

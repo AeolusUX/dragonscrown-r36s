@@ -116,6 +116,8 @@ the same folder names and layout.
 - `ports/dragonscrown/settings.txt` (made on first start):
   `performance=1` (default) renders at a lower resolution for speed;
   `performance=0` is sharper but slower.
+  `language=korean` switches the Asian release (PCSH00050) from Traditional
+  Chinese to Korean text; the US release has English only.
 
 ### Save backups
 

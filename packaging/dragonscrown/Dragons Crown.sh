@@ -70,6 +70,11 @@ fi
 # egl_check=1 tests the GPU libraries before SDL opens the window, for
 # reports where the game crashes or shows no picture.
 grep -q '^egl_check=1' "$GAMEDIR/settings.txt" && export DCRT_EGL_CHECK=1
+# language=korean (or chinese, japanese, english) sets the system language
+# the game sees. Only releases that hold that language change: the Asian
+# release (PCSH00050) has Traditional Chinese (the default) and Korean text.
+lang=$(sed -n 's/^language=\([A-Za-z0-9-]*\).*/\1/p' "$GAMEDIR/settings.txt" | tail -n 1)
+[ -n "$lang" ] && export DCRT_LANG="$lang"
 # trace_input=1 in settings.txt logs every button press, for mapping bugs.
 grep -q '^trace_input=1' "$GAMEDIR/settings.txt" && export DCRT_TRACE_INPUT=1
 # audio_buffer=N sets the sound device buffer in frames (default 1024;
