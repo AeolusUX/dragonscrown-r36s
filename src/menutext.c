@@ -11,7 +11,8 @@
  * memory blocks a few times, with growing gaps, and edits three strings in
  * place, each only if it still holds the expected original text (k_edits):
  * the Store entry, its help text and confirmation become Exit Game, and the
- * Download Save Data entry and its texts become Import Save.
+ * Download Save Data entry and its texts become Import Save. The Asian
+ * release (PCSH00050) has a Traditional Chinese sheet with the same rows.
  * The new texts are no longer than the old. When the game has filled the
  * string table, the rest of an old string is left after the new NUL; if the
  * table is still empty (the game may count strings by walking them), the new
@@ -35,9 +36,17 @@
 #include "hle.h"
 #include "menutext.h"
 
-#define FMS_SIZE 0xbbe0u   /* SystemMsg_US.fms unpacked, 48,144 bytes */
-#define FMS_COUNT 0x57fu   /* strings in it */
 #define FMS_HEADER 0x20u
+/* The sheets edited: header size field and string count. The Asian sheet's
+ * last strings run past its size field, so a cut-off last string ends the
+ * walk rather than rejecting the sheet. */
+static const struct {
+    uint32_t size, count;
+} k_sheets[] = {
+    {0xbbe0u, 0x57fu}, /* SystemMsg_US.fms (PCSE00019), 48,144 bytes */
+    {0xd570u, 0x5feu}, /* the Traditional Chinese sheet (PCSH00050), 54,640 bytes */
+};
+#define FMS_MAX 0xd570u
 
 /* Matched by text, so the strings' numbers don't matter: a string is
  * edited when it equals `from`, or, with `also` set, when it starts with
@@ -59,6 +68,15 @@ static const struct {
      "Imports the save in the save-import folder.\nYour current save is backed up first.\n"
      "The game then closes; start it again to play it.",
      1},
+    /* PCSH00050 (Traditional Chinese), same rows */
+    {"PlayStation$Store", NULL, "結束遊戲", 0},
+    {"連接至##(PSSTORE)。", NULL, "返回啟動器。", 0},
+    {"確定要連接##(PSSTORE)嗎？", NULL, "確定要結束遊戲嗎？", 0},
+    {"下載保存資料", NULL, "匯入保存資料", 1},
+    {"您可在##(PSV)", "自伺服器##(DOWNLOAD)保存資料",
+     "從save-import資料夾載入保存資料。\n載入前會先備份目前的保存資料。", 1},
+    {"為在##(PSV)", "自伺服器##(DOWNLOAD)保存資料",
+     "匯入save-import資料夾中的保存資料。\n匯入前會先備份目前的保存資料。\n之後遊戲會關閉，請重新啟動遊戲。", 1},
 };
 int guest_save_rows_active(void) __attribute__((weak));
 #define NEDITS (sizeof(k_edits) / sizeof(k_edits[0]))
@@ -96,7 +114,11 @@ static int edit_sheet(uintptr_t at, uint8_t *sheet)
     memcpy(&size, sheet + 4, 4);
     memcpy(&header, sheet + 8, 4);
     memcpy(&count, sheet + 0x14, 4);
-    if (size != FMS_SIZE || header != FMS_HEADER || count != FMS_COUNT)
+    unsigned kind = 0;
+    while (kind < sizeof(k_sheets) / sizeof(k_sheets[0]) &&
+           (size != k_sheets[kind].size || count != k_sheets[kind].count))
+        kind++;
+    if (kind == sizeof(k_sheets) / sizeof(k_sheets[0]) || header != FMS_HEADER)
         return -1;
     const uint32_t strings = FMS_HEADER + count * 4;
     const int save_rows = guest_save_rows_active && guest_save_rows_active();
@@ -105,7 +127,7 @@ static int edit_sheet(uintptr_t at, uint8_t *sheet)
     for (unsigned i = 0; i < count && p < size; i++) {
         const uint8_t *z = memchr(sheet + p, 0, size - p);
         if (!z)
-            return -1;
+            break; /* the last string runs past the size field */
         const uint32_t next = (uint32_t)(z - sheet) + 1;
         const char *cur = (const char *)sheet + p;
         for (unsigned k = 0; k < NEDITS; k++) {
@@ -116,7 +138,7 @@ static int edit_sheet(uintptr_t at, uint8_t *sheet)
                                 : strcmp(cur, k_edits[k].from) != 0)
                 continue;
             const size_t old_len = strlen(cur), new_len = strlen(k_edits[k].to);
-            if (new_len > old_len) {
+            if (new_len > old_len || old_len >= 256) {
                 fprintf(stderr, "[dcrt] exit label: string %u is shorter than its new text, left as is\n", i);
                 continue;
             }
@@ -177,7 +199,7 @@ static int scan_once(void)
     static uint32_t size[512];
     const unsigned nb = hle_memblocks(base, size, 512);
     static uint8_t buf[(1 << 20) + 16];
-    static uint8_t sheet[FMS_SIZE];
+    static uint8_t sheet[FMS_MAX];
     int found = 0;
     for (unsigned b = 0; b < nb; b++) {
         const uintptr_t start = (uintptr_t)base[b];
@@ -201,11 +223,18 @@ static int scan_once(void)
                 }
             }
             while (left >= 8) {
-                const uint8_t *hit = memmem(q, left, "FMSB\xe0\xbb\x00\x00", 8);
-                if (!hit)
+                const uint8_t *hit = memmem(q, left, "FMSB", 4);
+                if (!hit || left - (size_t)(hit - q) < 8)
                     break;
+                uint32_t hsize;
+                memcpy(&hsize, hit + 4, 4);
+                if (hsize != k_sheets[0].size && hsize != k_sheets[1].size) {
+                    left -= (size_t)(hit - q) + 1;
+                    q = hit + 1;
+                    continue;
+                }
                 const uintptr_t addr = start + at + (uintptr_t)(hit - buf);
-                if (!read_mem(addr, sheet, sizeof(sheet))) {
+                if (!read_mem(addr, sheet, hsize)) {
                     const int r = edit_sheet(addr, sheet);
                     if (r >= 0) {
                         fprintf(stderr, "[dcrt] exit label: menu text at %#lx, %d strings changed\n",
