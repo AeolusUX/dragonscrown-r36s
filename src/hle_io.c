@@ -61,6 +61,28 @@ static int map_path(const char *vita, char *out, size_t outlen)
     return n > 0 && (size_t)n < outlen ? 0 : -1;
 }
 
+/* Add-on content (the Voice Pack DLC). There is no licence system here:
+ * the call succeeds only when the player copied that pack's folder into
+ * addcont/, and otherwise answers as a Vita does for a pack it doesn't own.
+ * Encrypted pack files can't be read either way. */
+static int hle_sceAppUtilDrmOpen(const char *id, void *mount_point)
+{
+    (void)mount_point;
+    char name[18] = {0};
+    if (id)
+        memcpy(name, id, 17);
+    for (char *c = name; *c; c++)
+        if (*c == '/' || *c == '.')
+            *c = '_';
+    const char *d = getenv("DCRT_ADDCONT");
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s/%s", d && *d ? d : "./addcont", name);
+    struct stat st;
+    const int found = name[0] && stat(dir, &st) == 0 && S_ISDIR(st.st_mode);
+    fprintf(stderr, "[dcrt] sceAppUtilDrmOpen(%s): %s\n", name, found ? "found" : "not installed");
+    return found ? 0 : (int)0x80100660; /* SCE_APPUTIL_ERROR_DRM_NO_ENTITLEMENT */
+}
+
 static int hle_sceIoOpen(const char *path, int flags, int mode)
 {
     char host[1024];
@@ -447,7 +469,7 @@ const HleNamed hle_io_table[] = {
     HLE("SceCommonDialog", sceSaveDataDialogTerm),
     HLE_AS("SceCommonDialog", "sceSaveDataDialogContinue", hle_ok),
     HLE_AS("SceCommonDialog", "sceSaveDataDialogFinish", hle_ok),
-    HLE_AS("SceAppUtil", "sceAppUtilDrmOpen", hle_ok),
+    HLE("SceAppUtil", sceAppUtilDrmOpen),
     HLE_AS("SceAppUtil", "sceAppUtilDrmClose", hle_ok),
     HLE("SceIofilemgr", sceIoClose),
     HLE("SceIofilemgr", sceIoRead),
