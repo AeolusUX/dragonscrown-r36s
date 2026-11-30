@@ -5,7 +5,6 @@
 // texture_formats.cpp); the format choice is reworked for GLES, which has no
 // 16-bit normalized, BGRA or RGTC/BPTC formats in core.
 #include "texture.h"
-#include "texture_cache.h"
 #include "../video.h"
 
 #include <algorithm>
@@ -403,10 +402,6 @@ bool async_candidate(const SceGxmTexture &t, uint32_t &src_bytes, uint32_t min_s
     const uint32_t w = gxm::get_width(t), h = gxm::get_height(t);
     if (std::max(w, h) < min_side || w % 8 || h % 8 || get_upload_mip(t.true_mip_count(), w, h) > 1)
         return false;
-    // Let the disk-backed ETC2 path own static-size portrait textures; an
-    // async RGBA upload would bypass the cache on every launch.
-    if (t.texture_type() == SCE_GXM_TEXTURE_SWIZZLED && texture_target(t) == GL_TEXTURE_2D)
-        return false;
     src_bytes = (w / 4) * (h / 4) * (bc == 1 ? 8u : 16u);
     return true;
 }
@@ -436,7 +431,7 @@ void async_upload(const uint8_t *rgba, uint32_t w, uint32_t h) {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 }
 
-bool upload_texture(const SceGxmTexture &gxm_texture, uint64_t source_hash) {
+bool upload_texture(const SceGxmTexture &gxm_texture) {
     const SceGxmTextureFormat fmt = gxm::get_format(gxm_texture);
     const SceGxmTextureBaseFormat base_format = gxm::get_base_format(fmt);
     const auto texture_type = gxm_texture.texture_type();
@@ -456,32 +451,6 @@ bool upload_texture(const SceGxmTexture &gxm_texture, uint64_t source_hash) {
     const GLenum target = texture_target(gxm_texture);
     uint32_t width = gxm::get_width(gxm_texture);
     uint32_t height = gxm::get_height(gxm_texture);
-
-    // BC1-3 character portraits and other single-level 2D textures are
-    // transcoded once into ETC2 RGBA. Mali-G31 samples ETC2 natively, so later
-    // runs read the cached blocks and skip BC decode plus RGBA upload.
-    const int cache_bc = base_format == SCE_GXM_TEXTURE_BASE_FORMAT_UBC1 ? 1
-        : base_format == SCE_GXM_TEXTURE_BASE_FORMAT_UBC2 ? 2
-        : base_format == SCE_GXM_TEXTURE_BASE_FORMAT_UBC3 ? 3 : 0;
-    const bool cache_layout = cache_bc && texture_type == SCE_GXM_TEXTURE_SWIZZLED
-        && target == GL_TEXTURE_2D && get_upload_mip(gxm_texture.true_mip_count(), width, height) == 1
-        && width >= 8 && height >= 8 && width % 8 == 0 && height % 8 == 0;
-    if (cache_layout) {
-        const uint32_t threshold = half_threshold();
-        const bool half = threshold && std::max(width, height) >= threshold;
-        const uint32_t out_w = half ? width / 2 : width;
-        const uint32_t out_h = half ? height / 2 : height;
-        // Preserve sRGB sampling when any GXM gamma channel is enabled.
-        if (upload_etc2_cache(width, height, out_w, out_h, 1, source_hash,
-                gxm_texture.gamma_mode != 0, cache_bc != 1, [&](std::vector<uint8_t> &rgba) {
-                    rgba.resize(static_cast<size_t>(out_w) * out_h * 4);
-                    decode_bc_swizzled(rgba.data(), texture_data, width, height, cache_bc, half);
-                })) {
-            return true;
-        }
-        // If the on-disk cache is not writable, fall through to the existing
-        // decode and upload path rather than failing to draw the texture.
-    }
 
     const bool is_swizzled = (texture_type == SCE_GXM_TEXTURE_SWIZZLED) || (texture_type == SCE_GXM_TEXTURE_CUBE)
         || (texture_type == SCE_GXM_TEXTURE_SWIZZLED_ARBITRARY) || (texture_type == SCE_GXM_TEXTURE_CUBE_ARBITRARY);
