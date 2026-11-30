@@ -355,7 +355,7 @@ static void redraw(void)
 {
     memset(g_pic, 0, (size_t)OW * OH * 4);
     fill(0, 0, OW, OH, 0x80000000);             /* dim the game */
-    fill(PX - 12, 16, OW - 2 * PX + 24, PY + 5 * KH + 44 - 16, 0xF0302018); /* panel */
+    fill(PX - 12, 16, OW - 2 * PX + 24, PY + 5 * KH + 44 - 16, 0xFF302018); /* panel, opaque so the game doesn't show through */
     uint16_t t[96];
     if (g_title[0]) {
         int n = 0;
