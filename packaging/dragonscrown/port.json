@@ -13,7 +13,7 @@
     ],
     "desc": "Dragon's Crown is a 2D side-scrolling action RPG by Vanillaware. Choose one of six heroes and fight through hand-drawn dungeons. This runs the PS Vita version natively and needs OpenGL ES 3.1.",
     "desc_md": null,
-    "inst": "Requires your own PS Vita copy of Dragon's Crown (USA, PCSE00019), copied from your own Vita in decrypted form. Copy the game folder's contents (eboot.bin, sce_sys and the data folders) into ports/dragonscrown/gamedata.",
+    "inst": "Requires your own PS Vita copy of Dragon's Crown (USA PCSE00019, or the Asian PCSH00050 experimentally), copied from your own Vita in decrypted form. Copy the game folder's contents (eboot.bin, sce_sys and the data folders) into ports/dragonscrown/gamedata.",
     "inst_md": null,
     "genres": [
       "action",

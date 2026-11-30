@@ -21,6 +21,8 @@ jobs:
         run: cmake -S . -B build && cmake --build build -j
       - name: Shader translator test
         run: ctest --test-dir build -R gxpconv --output-on-failure
+      - name: Save manager and keyboard unit tests
+        run: ctest --test-dir build -R 'savemgr|ime' --output-on-failure
       - name: Build armhf runtime
         run: cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake && cmake --build build-armhf -j
       - name: Build glibc 2.28 runtime (older firmware such as ArkOS)

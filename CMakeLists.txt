@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.13)
 project(dcrt C CXX ASM)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   # Without a build type there is no optimisation: dcrt's own code ran
-  # about 2.5x slower on the O30S.
+  # about 2.5x slower on an RK3326 handheld.
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 

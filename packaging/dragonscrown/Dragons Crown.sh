@@ -98,7 +98,7 @@ if [ -z "$DCRT_FONT" ] && [ ! -f font.ttf ] && [ ! -f font.otf ]; then
 fi
 
 if [ ! -f gamedata/eboot.bin ]; then
-  pm_show_error "Copy your own decrypted Dragon's Crown (PCSE00019) files into ports/dragonscrown/gamedata, so that gamedata/eboot.bin exists, then launch the game again." --title "Game files missing" --type warning
+  pm_show_error "Copy your own decrypted Dragon's Crown (PCSE00019 or PCSH00050) files into ports/dragonscrown/gamedata, so that gamedata/eboot.bin exists, then launch the game again." --title "Game files missing" --type warning
   exit 1
 fi
 

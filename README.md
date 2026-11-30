@@ -5,8 +5,8 @@
 # dcrt: Dragon's Crown Vita runtime for Linux handhelds
 
 A native runtime that loads the PS Vita version of Dragon's Crown
-(PCSE00019, USA) on 32-bit ARM Linux handhelds (tested on the GameConsole O30S), and runs its
-original ARMv7 code directly. Vita system calls are replaced by our own
+(PCSE00019, USA; the Asian version PCSH00050 experimentally) on 32-bit ARM
+Linux handhelds, and runs its original ARMv7 code directly. Vita system calls are replaced by our own
 implementations on SDL2 and OpenGL ES.
 
 **This repository contains no game material.** Players supply their own copy
@@ -29,18 +29,22 @@ need your own copy of the game.
 ### What you need
 
 - A handheld with **PortMaster** installed and a GPU with **OpenGL ES 3.1**.
-  Tested on the GameConsole O30S (RK3326) with dArkOS. Other RK3326 and
-  RK3566/RK3562 devices running dArkOS, ROCKNIX or AmberELEC should work
-  but are untested. The firmware needs glibc 2.38 or newer.
-- Your own **decrypted** PS Vita Dragon's Crown, USA version **PCSE00019**
-  (see *Preparing your game files* below). An encrypted copy, straight
-  from the Vita's memory card, will not start.
+  Tested on dArkOS, dArkOS4Clone and Knulli; muOS support is experimental.
+  Other firmwares (ROCKNIX, AmberELEC, ArkOS) should work but are untested.
+  Older firmwares (glibc below 2.38, such as ArkOS) get a second runtime
+  built for glibc 2.28, which the launcher picks on its own.
+- Your own **decrypted** PS Vita Dragon's Crown: the USA version
+  **PCSE00019**, or, experimentally, the Asian version **PCSH00050**
+  (Traditional Chinese and Korean text). See *Preparing your game files*
+  below. An encrypted copy, straight from the Vita's memory card, will not
+  start.
 - A PC with an SD card reader, or another way to copy files to the card.
 - The zip from the latest release on the Releases page of this repository.
 
 ### Preparing your game files
 
-You need your own copy of Dragon's Crown (USA, PCSE00019) and a PS Vita
+You need your own copy of Dragon's Crown (USA PCSE00019, or Asian
+PCSH00050) and a PS Vita
 or PS TV that can run homebrew. This project doesn't provide game files.
 
 The dumping methods are described in the
@@ -59,7 +63,7 @@ Other dumps on that page aren't the same thing:
   installs (under `ux0/app/PCSE00019` in its `vita_fs` folder) are a
   complete decrypted copy. Use the FAGDec folder.
 
-The finished folder is named `PCSE00019` and has `eboot.bin` and `sce_sys`
+The finished folder is named `PCSE00019` (or `PCSH00050`) and has `eboot.bin` and `sce_sys`
 at its top, next to the game's data folders. Keep everything in it, with
 the same folder names and layout.
 
@@ -69,7 +73,10 @@ the same folder names and layout.
    cards, use the one that holds your games.)
 2. **Find the ports folder.** It is the folder that already holds the `.sh`
    files of your other PortMaster ports. On dArkOS it is `ports`
-   on the `EASYROMS` drive. On ROCKNIX and AmberELEC it is `roms/ports`.
+   on the `EASYROMS` drive. On ROCKNIX, AmberELEC and Knulli it is
+   `roms/ports`. On muOS the `.sh` file goes in `ROMS/Ports` and the
+   `dragonscrown` folder in `ports`, both at the top of the SD card
+   (create `ROMS/Ports` if it's missing).
 3. **Unzip the release zip into that folder.** You should now have:
    ```
    ports/
@@ -84,14 +91,14 @@ the same folder names and layout.
    Don't unzip it into a subfolder of its own (no `ports/dragonscrown-.../`).
 4. **Copy the game in.** Open `ports/dragonscrown/gamedata` (on dArkOS:
    `EASYROMS/ports/dragonscrown/gamedata`). Copy everything
-   *inside* your decrypted PCSE00019 folder into it, so that you have:
+   *inside* your decrypted PCSE00019 or PCSH00050 folder into it, so that you have:
    ```
    ports/dragonscrown/gamedata/
      eboot.bin
      sce_sys/
      ...the game's other files and folders
    ```
-   Not `gamedata/PCSE00019/eboot.bin`: the port doesn't use a PCSE00019
+   Not `gamedata/PCSE00019/eboot.bin`: the port doesn't use that
    folder level. Delete the `README.txt` placeholder in `gamedata` if you
    like.
 5. **Eject the card safely** in your PC, then put it back in the handheld
@@ -111,13 +118,22 @@ the same folder names and layout.
   summary.
 - The title menu is Start Game, Import Save, Options, Gallery and Exit
   Game. The PlayStation Network rows (Upload Save Data, the Store) are gone,
-  since there is no network service here.
+  since there is no network service here. The Asian version's menu is
+  changed the same way (結束遊戲 Exit Game, 匯入保存資料 Import Save).
+- The message keyboard's bottom row has a language key that cycles
+  ABC, 한글 (Hangul), 拼音 (Pinyin) and 注音 (Zhuyin), when a font with
+  those characters is found. Hangul joins letters into syllables as you
+  type. In Pinyin or Zhuyin, type a syllable (the tone is optional), press
+  Up and pick a character with A, or press X for the first one; L and R
+  turn the pages.
 - Saves are in `ports/dragonscrown/save`. See *Save backups* below.
 - `ports/dragonscrown/settings.txt` (made on first start):
   `performance=1` (default) renders at a lower resolution for speed;
   `performance=0` is sharper but slower.
   `language=korean` switches the Asian release (PCSH00050) from Traditional
   Chinese to Korean text; the US release has English only.
+  `audio_buffer=2048` (or 4096) sets a bigger sound buffer if the sound
+  crackles.
 
 ### Save backups
 
@@ -170,30 +186,36 @@ Your `gamedata`, `save` and `settings.txt` are kept.
 
 ## Status
 
-Pre-release. The game is **playable from start to finish of a stage** on the
-GameConsole O30S (RK3326, Mali-G31, 1 GB RAM, dArkOS):
+Pre-release. The USA version is **playable**: town, menus and stages,
+with saves. Tested on dArkOS, dArkOS4Clone and Knulli; muOS and the Asian
+version (PCSH00050) are experimental.
 
 - [x] Loader: maps `eboot.bin` and the game's modules, binds all 400 system
       imports to native code.
 - [x] Core system: threads, memory, file IO (Fios2), saves and save slots.
 - [x] Graphics: GXM on OpenGL ES 3.1, GXP shaders through Vita3K's
       recompiler, a shader cache, batched draws, background texture decoding.
-- [x] Sound: NGS mixer with ATRAC9 voices (LibAtrac9).
+- [x] Sound: NGS mixer with ATRAC9 voices (LibAtrac9) and a limiter on the
+      final mix.
 - [x] Input with the Vita's button layout, fonts (ScePvf on FreeType), an
       on-screen keyboard for naming save slots and messages, with Korean
       (Hangul) and Chinese (Zhuyin, Pinyin) layouts when a font has them.
+- [x] Asian version (PCSH00050), experimental: Chinese and Korean text,
+      the game's own Asian font as a fallback, title menu renames.
+- [x] Firmwares with an older glibc (ArkOS, muOS) through a second runtime
+      built for glibc 2.28.
 - [x] Ports-menu launcher (using PortMaster's scripts), settings file, and a log with an fps/RAM summary.
-- [ ] Speed: launched from Ports on the O30S, a stage runs at about 21-29
-      fps (23.5 on average), and the intro and menus are faster. Cutting the
+- [ ] Speed: busy fights run below the Vita's own frame rate. Cutting the
       renderer's own per-draw cost is in progress.
-- [ ] Wider device testing (other RK3326/RK3566 handhelds and firmwares).
+- [ ] Wider testing on more chips and firmwares.
+- [ ] Multiplayer (ad hoc over Wi-Fi): in progress, not usable yet.
 - [ ] Touch controls are not available (no touch screen).
 
 ### About the frame rate
 
-The fps figures above look low, but the game plays better than the number
-suggests. The game itself keeps its normal speed when the frame rate drops
-(it shows fewer frames, it doesn't slow down), so a stage plays at the
+The game plays better than its frame rate suggests. The game itself keeps
+its normal speed when the frame rate drops (it shows fewer frames, it
+doesn't slow down), so a stage plays at the
 Vita's pace. Dragon's Crown is a 2D side-scroller: the camera pans slowly
 along a flat scene, so the whole screen never jumps at once the way it does
 when a 3D camera turns. Vanillaware's characters are hand-drawn puppets
@@ -217,14 +239,18 @@ cmake -S . -B build && cmake --build build
 Runtime for the handheld (cross build for armhf):
 
 ```sh
-sudo apt install gcc-arm-linux-gnueabihf zlib1g-dev:armhf
+sudo dpkg --add-architecture armhf && sudo apt update
+sudo apt install gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
+  zlib1g-dev:armhf libsdl2-dev:armhf libgles-dev:armhf libfreetype-dev:armhf
 cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake
 cmake --build build-armhf
 ```
 
 Run on the device: `./dcrt --run eboot.bin` starts the game (the launcher
 script in `packaging/`, built on PortMaster's scripts, sets the paths); `./dcrt eboot.bin` only maps it
-and reports. `tools/make_release.sh <dcrt> <zip>` builds the pre-release zip.
+and reports. `tools/make_release.sh <dcrt> <zip> [dcrt-glibc2.28]` builds
+the pre-release zip. `tools/build_glibc228.sh` builds the glibc 2.28
+runtime (see `packaging/dragonscrown/README.md`).
 
 ## Tests
 
@@ -238,6 +264,10 @@ return value checked.
 mkdir -p build-mix && cp build/vita-inspect build-armhf/dcrt build-mix/
 BUILD_DIR=build-mix sh tests/run_synthetic.sh
 ```
+
+The host build also has unit tests for the save manager and menu text
+(`tests/savemgr_menutext_test.c`) and the keyboard's Hangul, Pinyin and
+Zhuyin input (`tests/ime_test.c`): `ctest --test-dir build -R 'savemgr|ime'`.
 
 ## Design notes
 
@@ -259,9 +289,10 @@ BUILD_DIR=build-mix sh tests/run_synthetic.sh
 2. Core HLE: kernel, threads, memory, file IO, Fios2, relocatable modules (done)
 3. Graphics: GXM on GLES, GXP shaders through Vita3K's recompiler (done)
 4. Audio (NGS with ATRAC9 voices), input, video, fonts (ScePvf) (done)
-5. Device tuning and a Ports-menu package that uses PortMaster's launcher
-   (in progress: gameplay speed)
-6. Public release
+5. Ports-menu package that uses PortMaster's launcher (done; public
+   pre-releases on the Releases page)
+6. Device tuning: gameplay speed, more firmwares (in progress)
+7. Multiplayer over ad hoc Wi-Fi (in progress)
 
 ## Related tools
 
