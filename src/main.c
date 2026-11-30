@@ -304,6 +304,58 @@ static void print_system_info(void)
             u.release, u.machine, sysconf(_SC_NPROCESSORS_ONLN), total / 1024, avail / 1024);
 }
 
+/* settings.txt in the current (port) folder: each line key=value, # starts
+ * a comment. The keys map to the DCRT_* variables, which win when set. A
+ * missing file is created with the defaults. */
+static void load_settings(void)
+{
+    FILE *f = fopen("settings.txt", "r");
+    if (!f) {
+        f = fopen("settings.txt", "w");
+        if (f) {
+            fputs("# performance=1: lower render resolution, faster (default)\n"
+                  "# performance=0: sharper, slower\n"
+                  "performance=1\n", f);
+            fclose(f);
+        }
+        return;
+    }
+    static const struct { const char *key, *env; } map[] = {
+        {"performance", "DCRT_PERFORMANCE"}, {"egl_check", "DCRT_EGL_CHECK"},
+        {"language", "DCRT_LANG"},           {"trace_input", "DCRT_TRACE_INPUT"},
+        {"audio_buffer", "DCRT_AUDIO_SAMPLES"},
+    };
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char *eq = strchr(line, '=');
+        if (line[0] == '#' || !eq)
+            continue;
+        *eq = 0;
+        const char *v = eq + 1;
+        if (!*v)
+            continue;
+        fprintf(stderr, "[dcrt] settings: %s=%s\n", line, v);
+        if (!strcmp(line, "audio_dump")) {
+            if (v[0] == '1')
+                setenv("DCRT_AUDIO_DUMP", "audio.wav", 0);
+            continue;
+        }
+        for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) {
+            if (strcmp(line, map[i].key))
+                continue;
+            /* Flags are only set when on: an empty DCRT_TRACE_INPUT counts as set. */
+            if (!strcmp(map[i].key, "trace_input") || !strcmp(map[i].key, "egl_check")) {
+                if (v[0] == '1')
+                    setenv(map[i].env, "1", 0);
+            } else {
+                setenv(map[i].env, v, 0);
+            }
+        }
+    }
+    fclose(f);
+}
+
 int main(int argc, char **argv)
 {
     install_fault_handlers();
@@ -338,6 +390,7 @@ int main(int argc, char **argv)
            lm.vars_missing);
     if (!run)
         return 0;
+    load_settings();
     guest_patch_install(lm.base, lm.size);
     savemgr_init(); /* import from save-import/, check the save */
     printf("[dcrt] calling module_start at %#x\n", m.module_start);

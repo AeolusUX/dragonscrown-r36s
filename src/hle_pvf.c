@@ -3,12 +3,14 @@
  * OpenType font in place of the Vita's own fonts (which can't be shipped).
  *
  * The font is the first that loads of: DCRT_FONT, font.ttf or font.otf in
- * the current folder, then a few common system fonts. FreeType is opened
+ * the current folder, then a few common system fonts, then a search of the
+ * usual font folders. FreeType is opened
  * with dlopen. Without FreeType or a font every call still succeeds and
  * hands out valid handles, with blank glyphs, so the game doesn't crash.
  *
  * Structure layouts follow vita-headers' psp2/pvf.h (MIT).
  */
+#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <dirent.h>
 #include <math.h>
@@ -117,6 +119,37 @@ static int ft_ready(void)
     return 1;
 }
 
+/* Depth-limited search under dir for a *sans*.ttf that isn't bold, italic,
+ * oblique, mono or CJK. */
+static int find_sans(const char *dir, int depth, char *out, size_t outlen)
+{
+    DIR *d = depth > 0 ? opendir(dir) : NULL;
+    if (!d)
+        return 0;
+    struct dirent *e;
+    int ok = 0;
+    while (!ok && (e = readdir(d))) {
+        if (e->d_name[0] == '.')
+            continue;
+        char path[1024];
+        if (snprintf(path, sizeof path, "%s/%s", dir, e->d_name) >= (int)sizeof path)
+            continue;
+        const char *n = e->d_name;
+        const size_t len = strlen(n);
+        if (len > 4 && !strcasecmp(n + len - 4, ".ttf")) {
+            if (strcasestr(n, "sans") && !strcasestr(n, "bold") && !strcasestr(n, "italic") &&
+                !strcasestr(n, "oblique") && !strcasestr(n, "mono") && !strcasestr(n, "cjk")) {
+                snprintf(out, outlen, "%s", path);
+                ok = 1;
+            }
+        } else if (e->d_type == DT_DIR || e->d_type == DT_UNKNOWN) {
+            ok = find_sans(path, depth - 1, out, outlen);
+        }
+    }
+    closedir(d);
+    return ok;
+}
+
 static FT_Face load_face(void)
 {
     if (!ft_ready())
@@ -144,6 +177,18 @@ static FT_Face load_face(void)
     for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
         if (!p_FT_New_Face(g_ft, paths[i], 0, &f)) {
             fprintf(stderr, "[dcrt] pvf: font %s\n", paths[i]);
+            return f;
+        }
+    /* Systems without those files (EmuELEC): the first regular sans font in
+     * the usual font folders. */
+    static const char *const dirs[] = {
+        "/usr/share/fonts", "/usr/share/kodi/media/Fonts", "/usr/share/emulationstation",
+        "/usr/config/emulationstation", "../PortMaster",
+    };
+    char found[1024];
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++)
+        if (find_sans(dirs[i], 5, found, sizeof found) && !p_FT_New_Face(g_ft, found, 0, &f)) {
+            fprintf(stderr, "[dcrt] pvf: font %s\n", found);
             return f;
         }
     fprintf(stderr, "[dcrt] pvf: no font found (set DCRT_FONT), text will be blank\n");

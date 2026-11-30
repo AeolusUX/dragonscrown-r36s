@@ -303,6 +303,20 @@ int video_init(void)
         pthread_mutex_unlock(&g_lock);
         return -1;
     }
+    /* 64-bit firmware with a 32-bit set in /usr/lib32 (Knulli on H700): the
+     * plain libEGL.so.1 lookup finds the 64-bit library ("wrong ELF class"),
+     * so point SDL at the 32-bit one before it tries. */
+    if (!getenv("SDL_VIDEO_EGL_DRIVER") && access("/usr/lib32/libEGL.so.1", F_OK) == 0) {
+        void *h = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (h) {
+            dlclose(h);
+        } else {
+            fprintf(stderr, "[dcrt] video: libEGL.so.1 doesn't load (%s), using /usr/lib32\n", dlerror());
+            setenv("SDL_VIDEO_EGL_DRIVER", "/usr/lib32/libEGL.so.1", 1);
+            if (!getenv("SDL_VIDEO_GL_DRIVER") && access("/usr/lib32/libGLESv2.so.2", F_OK) == 0)
+                setenv("SDL_VIDEO_GL_DRIVER", "/usr/lib32/libGLESv2.so.2", 1);
+        }
+    }
     if (p_SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK)) {
         fprintf(stderr, "[dcrt] video: SDL_Init failed: %s\n", p_SDL_GetError());
         pthread_mutex_unlock(&g_lock);
