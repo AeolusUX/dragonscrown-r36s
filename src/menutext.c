@@ -12,7 +12,8 @@
  * place, each only if it still holds the expected original text (k_edits):
  * the Store entry, its help text and confirmation become Exit Game, and the
  * Download Save Data entry and its texts become Import Save. The Asian
- * release (PCSH00050) has a Traditional Chinese sheet with the same rows.
+ * release (PCSH00050) has Traditional Chinese and Korean sheets with the same
+ * rows; each edit applies only to its own sheet.
  * The new texts are no longer than the old. When the game has filled the
  * string table, the rest of an old string is left after the new NUL; if the
  * table is still empty (the game may count strings by walking them), the new
@@ -44,39 +45,56 @@ static const struct {
     uint32_t size, count;
 } k_sheets[] = {
     {0xbbe0u, 0x57fu}, /* SystemMsg_US.fms (PCSE00019), 48,144 bytes */
-    {0xd570u, 0x5feu}, /* the Traditional Chinese sheet (PCSH00050), 54,640 bytes */
+    {0xd570u, 0x5feu}, /* SystemMsg_CT.fms (PCSH00050), 54,640 bytes */
+    {0xfe80u, 0x5feu}, /* SystemMsg_KR.fms (PCSH00050), 65,152 bytes */
 };
-#define FMS_MAX 0xd570u
+#define NSHEETS (sizeof(k_sheets) / sizeof(k_sheets[0]))
+#define FMS_MAX (0xfe80u + FMS_HEADER) /* the size field leaves out the header */
 
 /* Matched by text, so the strings' numbers don't matter: a string is
  * edited when it equals `from`, or, with `also` set, when it starts with
  * `from` and contains `also`. save_row: only when the Download row really
  * imports (guest_patch.c). */
+#define US 0
+#define CT 1
+#define KR 2
 static const struct {
+    int sheet;
     const char *from, *also, *to;
     int save_row;
 } k_edits[] = {
-    {"PlayStation$Store", NULL, "Exit Game", 0},
-    {"Accessing ##(PSSTORE).", NULL, "Quit to the launcher.", 0},
-    {"Connect to ##(PSSTORE)?", NULL, "Exit the game?", 0},
-    {"Download Save Data", NULL, "Import Save", 1},
+    {US, "PlayStation$Store", NULL, "Exit Game", 0},
+    {US, "Accessing ##(PSSTORE).", NULL, "Quit to the launcher.", 0},
+    {US, "Connect to ##(PSSTORE)?", NULL, "Exit the game?", 0},
+    {US, "Download Save Data", NULL, "Import Save", 1},
     /* the help line under the menu */
-    {"You can share save data between", "##(DOWNLOAD) save data from the server",
+    {US, "You can share save data between", "##(DOWNLOAD) save data from the server",
      "Load a save from the save-import folder.\nYour current save is backed up first.", 1},
     /* the box shown when the row is chosen */
-    {"In order to share save data between", "##(DOWNLOAD) from the server",
+    {US, "In order to share save data between", "##(DOWNLOAD) from the server",
      "Imports the save in the save-import folder.\nYour current save is backed up first.\n"
      "The game then closes; start it again to play it.",
      1},
     /* PCSH00050 (Traditional Chinese), same rows */
-    {"PlayStation$Store", NULL, "結束遊戲", 0},
-    {"連接至##(PSSTORE)。", NULL, "返回啟動器。", 0},
-    {"確定要連接##(PSSTORE)嗎？", NULL, "確定要結束遊戲嗎？", 0},
-    {"下載保存資料", NULL, "匯入保存資料", 1},
-    {"您可在##(PSV)", "自伺服器##(DOWNLOAD)保存資料",
+    {CT, "PlayStation$Store", NULL, "結束遊戲", 0},
+    {CT, "連接至##(PSSTORE)。", NULL, "返回啟動器。", 0},
+    {CT, "確定要連接##(PSSTORE)嗎？", NULL, "確定要結束遊戲嗎？", 0},
+    {CT, "下載保存資料", NULL, "匯入保存資料", 1},
+    {CT, "您可在##(PSV)", "自伺服器##(DOWNLOAD)保存資料",
      "從save-import資料夾載入保存資料。\n載入前會先備份目前的保存資料。", 1},
-    {"為在##(PSV)", "自伺服器##(DOWNLOAD)保存資料",
+    {CT, "為在##(PSV)", "自伺服器##(DOWNLOAD)保存資料",
      "匯入save-import資料夾中的保存資料。\n匯入前會先備份目前的保存資料。\n之後遊戲會關閉，請重新啟動遊戲。", 1},
+    /* PCSH00050 with language=korean: the save rows are in English there */
+    {KR, "PlayStation$Store", NULL, "게임 종료", 0},
+    {KR, "##(PSSTORE)에 접속합니다", NULL, "런처로 돌아갑니다", 0},
+    {KR, "##(PSSTORE)에 접속하겠습니까?", NULL, "게임을 종료하겠습니까?", 0},
+    {KR, "Download SaveData", NULL, "Import Save", 1},
+    {KR, "##(PSV)・##(PS3)에서 저장 데이터를 공유할 수", "##(DOWNLOAD)합니다",
+     "save-import 폴더의 저장 데이터를 불러옵니다\n먼저 현재 저장 데이터를 백업합니다", 1},
+    {KR, "##(PSV)・##(PS3)에서 저장 데이터를 공유하기 위해\n서버로부터", "##(DOWNLOAD)합니다",
+     "save-import 폴더의 저장 데이터를 가져옵니다\n먼저 현재 저장 데이터를 백업합니다\n"
+     "그 후 게임이 종료되니 다시 시작해 주세요",
+     1},
 };
 int guest_save_rows_active(void) __attribute__((weak));
 #define NEDITS (sizeof(k_edits) / sizeof(k_edits[0]))
@@ -115,11 +133,11 @@ static int edit_sheet(uintptr_t at, uint8_t *sheet)
     memcpy(&header, sheet + 8, 4);
     memcpy(&count, sheet + 0x14, 4);
     unsigned kind = 0;
-    while (kind < sizeof(k_sheets) / sizeof(k_sheets[0]) &&
-           (size != k_sheets[kind].size || count != k_sheets[kind].count))
+    while (kind < NSHEETS && (size != k_sheets[kind].size || count != k_sheets[kind].count))
         kind++;
-    if (kind == sizeof(k_sheets) / sizeof(k_sheets[0]) || header != FMS_HEADER)
+    if (kind == NSHEETS || header != FMS_HEADER)
         return -1;
+    size += FMS_HEADER; /* the size field leaves out the header */
     const uint32_t strings = FMS_HEADER + count * 4;
     const int save_rows = guest_save_rows_active && guest_save_rows_active();
     int changed = 0;
@@ -131,7 +149,7 @@ static int edit_sheet(uintptr_t at, uint8_t *sheet)
         const uint32_t next = (uint32_t)(z - sheet) + 1;
         const char *cur = (const char *)sheet + p;
         for (unsigned k = 0; k < NEDITS; k++) {
-            if (k_edits[k].save_row && !save_rows)
+            if ((int)kind != k_edits[k].sheet || (k_edits[k].save_row && !save_rows))
                 continue;
             if (k_edits[k].also ? strncmp(cur, k_edits[k].from, strlen(k_edits[k].from)) ||
                                       !strstr(cur, k_edits[k].also)
@@ -178,13 +196,14 @@ static void dump_sheet(uintptr_t addr)
             break;
         }
     }
-    uint8_t *b = malloc(hdr[1]);
-    if (b && !read_mem(addr, b, hdr[1])) {
+    const uint32_t len = hdr[1] + FMS_HEADER; /* the size field leaves out the header */
+    uint8_t *b = malloc(len);
+    if (b && !read_mem(addr, b, len)) {
         char path[1024];
         snprintf(path, sizeof path, "%s/fms_%u.bin", dir, hdr[1]);
         FILE *f = fopen(path, "wb");
         if (f) {
-            fwrite(b, 1, hdr[1], f);
+            fwrite(b, 1, len, f);
             fclose(f);
             fprintf(stderr, "[dcrt] exit label: saved a %u-byte sheet (%u strings) to %s\n", hdr[1], hdr[5], path);
         }
@@ -228,13 +247,16 @@ static int scan_once(void)
                     break;
                 uint32_t hsize;
                 memcpy(&hsize, hit + 4, 4);
-                if (hsize != k_sheets[0].size && hsize != k_sheets[1].size) {
+                unsigned kind = 0;
+                while (kind < NSHEETS && hsize != k_sheets[kind].size)
+                    kind++;
+                if (kind == NSHEETS) {
                     left -= (size_t)(hit - q) + 1;
                     q = hit + 1;
                     continue;
                 }
                 const uintptr_t addr = start + at + (uintptr_t)(hit - buf);
-                if (!read_mem(addr, sheet, hsize)) {
+                if (!read_mem(addr, sheet, hsize + FMS_HEADER)) {
                     const int r = edit_sheet(addr, sheet);
                     if (r >= 0) {
                         fprintf(stderr, "[dcrt] exit label: menu text at %#lx, %d strings changed\n",
