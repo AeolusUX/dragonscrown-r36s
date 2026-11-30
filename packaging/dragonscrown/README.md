@@ -6,6 +6,15 @@ You need your own decrypted copy of the PS Vita game: the USA version (PCSE00019
 
 Needs OpenGL ES 3.1. Saves go to `dragonscrown/save`.
 
+Single-level BC1–BC3 textures are transcoded on first use to ETC2 and cached in
+`dragonscrown/texturecache` for direct compressed uploads on later launches. The
+cache is versioned and written atomically. `DCRT_TEX_CACHE=/path` changes its
+location; `DCRT_TEX_HALF=1024` caches large textures at half width and height
+(the runtime also selects a default threshold based on render scale). Texture
+content is checked when uploaded and every 8 frames, with a full large-texture
+hash every 32 frames; set `DCRT_TEX_REHASH=1` to check every frame while
+debugging streaming or texture updates.
+
 The title menu's PlayStation Store entry is now **Exit Game** (結束遊戲 on the Asian version): choose it and answer YES to return to the launcher.
 
 Saves are backed up to `dragonscrown/save-backups` before the game saves (last 10 kept), and on demand with Select + L1 + R1. To restore or import a save (a backup folder, or a decrypted PS Vita save), copy it into `dragonscrown/save-import`, then pick Import Save on the title menu; the current save is backed up first.
