@@ -175,6 +175,12 @@ static void update_cand(void)
         g_ncand = ime_lookup_pinyin(g_py, g_tone, g_cand, 256);
     else if (g_mode == MODE_ZHUYIN && (g_zy[0] || g_zy[1] || g_zy[2]))
         g_ncand = ime_lookup_zhuyin(g_zy, g_tone, g_cand, 256);
+    /* Only characters a font can show. */
+    int k = 0;
+    for (int i = 0; i < g_ncand; i++)
+        if (pvf_ui_has(g_cand[i]))
+            g_cand[k++] = g_cand[i];
+    g_ncand = k;
     if (!g_ncand && g_cy < 0) {
         g_cy = g_ret_cy;
         g_cx = g_ret_cx;
@@ -612,10 +618,10 @@ int osk_open(const uint16_t *title, const uint16_t *text, uint32_t max)
             g_len++;
         }
     /* The first time, start in the system language's layout (DCRT_LANG):
-     * Korean -> Hangul, Chinese -> Zhuyin; later the last one used. */
+     * Korean -> Hangul, Chinese -> Pinyin; later the last one used. */
     if (g_mode < 0) {
         const int lang = hle_system_language ? hle_system_language() : 1;
-        g_mode = lang == 9 ? MODE_HANGUL : (lang == 10 || lang == 11) ? MODE_ZHUYIN : MODE_LATIN;
+        g_mode = lang == 9 ? MODE_HANGUL : (lang == 10 || lang == 11) ? MODE_PINYIN : MODE_LATIN;
     }
     if (!g_have_mode[g_mode])
         g_mode = MODE_LATIN;

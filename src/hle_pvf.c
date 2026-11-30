@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -174,14 +175,44 @@ static void set_size(Font *f)
  * the Asian release): the game's own font files in app0 (PCSH00050 ships
  * AsiaSDNRM-SONY.ttf), then system CJK fonts. Without them a desktop font
  * draws its "missing" box for every such character. */
-#define MAX_FALLBACK 4
+#define MAX_FALLBACK 6
 static FT_Face g_fallback[MAX_FALLBACK];
 static int g_nfallback = -1;
 
-static void add_fallback(const char *path)
+/* Characters a system font is taken for when no font so far has them:
+ * Chinese, the rarer 拼 and 鬱, Zhuyin, Korean. */
+static const uint16_t k_probe[] = {0x4e2d, 0x62fc, 0x9b31, 0x3105, 0xd55c, 0x314e};
+
+static int covered(uint16_t c)
+{
+    for (int k = 0; k < g_nfallback; k++)
+        if (p_FT_Get_Char_Index(g_fallback[k], c))
+            return 1;
+    return 0;
+}
+
+static void add_fallback(const char *path, int only_if_new)
 {
     FT_Face f = NULL;
-    if (g_nfallback < MAX_FALLBACK && !p_FT_New_Face(g_ft, path, 0, &f)) {
+    if (g_nfallback >= MAX_FALLBACK || access(path, R_OK))
+        return;
+    if (only_if_new) {
+        size_t i = 0;
+        while (i < sizeof(k_probe) / sizeof(k_probe[0]) && covered(k_probe[i]))
+            i++;
+        if (i == sizeof(k_probe) / sizeof(k_probe[0]))
+            return; /* everything is covered already */
+    }
+    if (!p_FT_New_Face(g_ft, path, 0, &f)) {
+        if (only_if_new) {
+            int adds = 0;
+            for (size_t i = 0; i < sizeof(k_probe) / sizeof(k_probe[0]) && !adds; i++)
+                adds = !covered(k_probe[i]) && p_FT_Get_Char_Index(f, k_probe[i]);
+            if (!adds) {
+                p_FT_Done_Face(f);
+                return;
+            }
+        }
         g_fallback[g_nfallback++] = f;
         fprintf(stderr, "[dcrt] pvf: fallback font %s (%ld glyphs)\n", path, (long)f->num_glyphs);
     }
@@ -202,20 +233,29 @@ static void load_fallbacks(void)
                           !strcasecmp(e->d_name + n - 4, ".ttc"))) {
                 char path[1024];
                 snprintf(path, sizeof path, "%s/%s", app0, e->d_name);
-                add_fallback(path);
+                add_fallback(path, 0);
             }
         }
         closedir(d);
     }
+    /* System fonts, each only if it adds characters the fonts so far lack
+     * (the game's own font has a few thousand, without Zhuyin). */
     static const char *const sys[] = {
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansTC-VF.ttf", /* Knulli */
+        "/usr/share/fonts/truetype/noto/NotoSansHK-VF.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansKR-VF.ttf",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
         "/usr/share/fonts/wqy-microhei/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+        "/usr/share/fonts/truetype/droid/DroidSansFallback.ttf",
+        "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+        "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
     };
     for (size_t i = 0; i < sizeof(sys) / sizeof(sys[0]); i++)
-        add_fallback(sys[i]);
+        add_fallback(sys[i], 1);
 }
 
 static void set_err(int32_t *err, int32_t v)
