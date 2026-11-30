@@ -335,7 +335,10 @@ extern "C" void dcrt_perf_summary(const char *why);
 extern "C" __attribute__((weak)) void dc_reinstall_fault_handlers(const char *when);
 std::vector<struct Context *> g_contexts;
 bool g_readback = env_flag("DCRT_GXM_READBACK");
-bool g_rehash = !std::getenv("DCRT_TEX_REHASH") || env_flag("DCRT_TEX_REHASH");
+// Static guest textures are checked on upload and then every 8 frames by
+// default; large textures get a full hash every 32 frames. DCRT_TEX_REHASH=1
+// restores every-frame checks for debugging.
+bool g_rehash = env_flag("DCRT_TEX_REHASH");
 
 // One buffer object per draw (DCRT_PACK=0: one per piece of data): the
 // draw's uniforms, vertex streams and indices are packed into one CPU
@@ -791,13 +794,9 @@ uint64_t hash_memory(const void *data, size_t size) {
 // Bytes hashed per stats period (TRACE_GXM): full hashes and samples.
 uint64_t g_hash_full_bytes, g_hash_sample_bytes;
 
-// Textures over 64 KB (DCRT_TEX_SAMPLE_MIN) are checked each frame by
-// sampling 64-byte slices covering an eighth of them (at most 64 KB; the
-// game streams whole pictures in, which this catches), with a full hash
-// every 32 frames, staggered so the big textures don't all fall on one frame.
-// A full check of every large texture each frame cost 20-35 ms on the O30S,
-// and of every mid-size one about 7 ms in gameplay. DCRT_TEX_FULLHASH=1
-// always hashes all.
+// Large textures use sampled checks every 8 frames, then a full hash every
+// 32 frames. DCRT_TEX_REHASH=1 checks every frame and DCRT_TEX_FULLHASH=1
+// forces full hashes during those checks.
 uint64_t texture_sample_hash(const uint8_t *p, size_t size) {
     constexpr size_t slice = 64;
     const size_t slices = std::clamp<size_t>(size / 8 / slice, 64, 1024);
@@ -939,7 +938,8 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
         upload = true;
     }
     glBindTexture(e.target, e.texture);
-    if (e.checked_frame != g_frame && (upload || g_rehash)) {
+    const bool verify_texture = upload || g_rehash || (((g_frame + (address >> 7)) & 7u) == 0);
+    if (e.checked_frame != g_frame && verify_texture) {
         e.checked_frame = g_frame;
         static const bool full_hash = env_flag("DCRT_TEX_FULLHASH");
         uint64_t h = e.hash;
@@ -997,7 +997,7 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
             e.hash = h;
             while (glGetError() != GL_NO_ERROR) {}
             const auto t0 = std::chrono::steady_clock::now();
-            e.ok = dcgxm::upload_texture(t);
+            e.ok = dcgxm::upload_texture(t, h);
             // Uploads slow enough to show as a hitch (DCRT_TRACE_GXM=1).
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             static int slow_logged;

@@ -23,6 +23,19 @@ add_subdirectory(SPIRV-Cross EXCLUDE_FROM_ALL)
 
 add_subdirectory(fmt EXCLUDE_FROM_ALL)
 
+# Portable first-run ETC2 texture cache encoder (Apache-2.0, Google Etc2Comp).
+# Keep it as a library: the runtime encodes BCn textures on first use and
+# stores ETC2 blocks for direct GLES upload on later runs.
+file(GLOB ETC2COMP_SOURCES
+     ${CMAKE_CURRENT_SOURCE_DIR}/etc2comp/EtcLib/Etc/*.cpp
+     ${CMAKE_CURRENT_SOURCE_DIR}/etc2comp/EtcLib/EtcCodec/*.cpp)
+add_library(etc2comp STATIC ${ETC2COMP_SOURCES})
+set_target_properties(etc2comp PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+target_include_directories(etc2comp PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/etc2comp/EtcLib/Etc
+  ${CMAKE_CURRENT_SOURCE_DIR}/etc2comp/EtcLib/EtcCodec)
+target_compile_options(etc2comp PRIVATE -w)
+
 file(GLOB VITA3K_SHADER_SOURCES
      ${CMAKE_CURRENT_SOURCE_DIR}/vita3k/shader/src/*.cpp
      ${CMAKE_CURRENT_SOURCE_DIR}/vita3k/shader/src/translator/*.cpp)
@@ -66,9 +79,10 @@ find_path(GLES3_INCLUDE_DIR GLES3/gl31.h)
 if(GLES3_INCLUDE_DIR)
   add_library(gxm_gl STATIC ${CMAKE_SOURCE_DIR}/src/gxm/gxm.cpp
               ${CMAKE_SOURCE_DIR}/src/gxm/texture.cpp
+              ${CMAKE_SOURCE_DIR}/src/gxm/texture_cache.cpp
               ${CMAKE_SOURCE_DIR}/src/gxm/gl.cpp)
   set_target_properties(gxm_gl PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
   target_include_directories(gxm_gl PUBLIC ${CMAKE_SOURCE_DIR}/src ${GLES3_INCLUDE_DIR})
   target_compile_options(gxm_gl PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
-  target_link_libraries(gxm_gl PUBLIC gxp_glsl vita3k_shader)
+  target_link_libraries(gxm_gl PUBLIC gxp_glsl vita3k_shader PRIVATE etc2comp)
 endif()
