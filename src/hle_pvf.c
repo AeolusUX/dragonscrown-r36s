@@ -204,6 +204,20 @@ static void add_fallback(const char *path, int only_if_new)
             return; /* everything is covered already */
     }
     if (!p_FT_New_Face(g_ft, path, 0, &f)) {
+        /* A variable font (Knulli's NotoSansTC-VF) opens at its lightest
+         * weight: take its Regular instance so it matches the other text. */
+        const long instances = f->style_flags >> 16;
+        for (long i = 1; i <= instances; i++) {
+            FT_Face inst = NULL;
+            if (p_FT_New_Face(g_ft, path, i << 16, &inst))
+                continue;
+            if (inst->style_name && !strcmp(inst->style_name, "Regular")) {
+                p_FT_Done_Face(f);
+                f = inst;
+                break;
+            }
+            p_FT_Done_Face(inst);
+        }
         if (only_if_new) {
             int adds = 0;
             for (size_t i = 0; i < sizeof(k_probe) / sizeof(k_probe[0]) && !adds; i++)
@@ -214,7 +228,8 @@ static void add_fallback(const char *path, int only_if_new)
             }
         }
         g_fallback[g_nfallback++] = f;
-        fprintf(stderr, "[dcrt] pvf: fallback font %s (%ld glyphs)\n", path, (long)f->num_glyphs);
+        fprintf(stderr, "[dcrt] pvf: fallback font %s (%s, %ld glyphs)\n", path, f->style_name ? f->style_name : "?",
+                (long)f->num_glyphs);
     }
 }
 

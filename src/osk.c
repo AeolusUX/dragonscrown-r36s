@@ -470,8 +470,7 @@ static void move(uint32_t dir)
             g_ret_cx = g_cx;
             g_ret_cy = g_cy;
             g_cy = -1;
-            if (g_cx >= g_ncand - g_page * NCAND)
-                g_cx = 0;
+            g_cx = 0; /* the most common one */
         } else {
             g_cy = g_cy <= 0 ? 4 : g_cy - 1;
         }
