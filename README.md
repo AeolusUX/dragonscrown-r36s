@@ -180,7 +180,8 @@ GameConsole O30S (RK3326, Mali-G31, 1 GB RAM, dArkOS):
       recompiler, a shader cache, batched draws, background texture decoding.
 - [x] Sound: NGS mixer with ATRAC9 voices (LibAtrac9).
 - [x] Input with the Vita's button layout, fonts (ScePvf on FreeType), an
-      on-screen keyboard for naming save slots.
+      on-screen keyboard for naming save slots and messages, with Korean
+      (Hangul) and Chinese (Zhuyin, Pinyin) layouts when a font has them.
 - [x] Ports-menu launcher (using PortMaster's scripts), settings file, and a log with an fps/RAM summary.
 - [ ] Speed: launched from Ports on the O30S, a stage runs at about 21-29
       fps (23.5 on average), and the intro and menus are faster. Cutting the
@@ -282,4 +283,7 @@ my own hardware. Bug reports are welcome, as for any other project.
 GPL-2.0-or-later (see `LICENSE`), so code from Vita3K (GPL-2.0-or-later) can
 be reused. The generated `src/nid_db.c` comes from the
 [vita-headers](https://github.com/vitasdk/vita-headers) database, MIT
-licensed (`licenses/vita-headers-MIT.txt`).
+licensed (`licenses/vita-headers-MIT.txt`). The keyboard's Zhuyin/Pinyin character table
+(`src/ime_table.h`, made by `tools/gen_ime_table.py`) comes from
+[libchewing-data](https://github.com/chewing/libchewing-data),
+LGPL-2.1-or-later (`LICENSE.libchewing-data.txt` in the port's licenses).

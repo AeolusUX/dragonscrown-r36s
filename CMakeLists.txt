@@ -30,7 +30,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm|armv7.*|armhf)$")
   add_executable(dcrt src/main.c src/loader.c src/hle.c src/hle_kernel.c
                       src/hle_libc.c src/hle_io.c src/savemgr.c src/zipread.c src/menutext.c src/hle_misc.c
                      src/guest_patch.c
-                     src/hle_ngs.c src/hle_ult.c src/hle_audio.c src/hle_pvf.c src/hle_net.c src/hle_adhoc.c src/osk.c src/video.c
+                     src/hle_ngs.c src/hle_ult.c src/hle_audio.c src/hle_pvf.c src/hle_net.c src/hle_adhoc.c src/osk.c src/ime.c src/video.c
                      src/thunk.S)
   target_compile_options(dcrt PRIVATE -marm)
   # The build's git commit, printed at startup for bug reports.
@@ -92,6 +92,8 @@ if(NOT CMAKE_CROSSCOMPILING)
   target_include_directories(savemgr_menutext_test PRIVATE src)
   target_link_libraries(savemgr_menutext_test PRIVATE Threads::Threads ZLIB::ZLIB)
   add_test(NAME savemgr_menutext COMMAND savemgr_menutext_test)
+  add_executable(ime_test tests/ime_test.c src/ime.c)
+  add_test(NAME ime COMMAND ime_test)
 endif()
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)

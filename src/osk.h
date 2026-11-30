@@ -3,7 +3,9 @@
  * input dialog (sceImeDialog). It is drawn over the game's picture and
  * takes the controller while open: D-pad or left stick moves, Cross types,
  * Circle deletes, Triangle adds a space, Square switches case, Start
- * finishes and Select cancels.
+ * finishes and Select cancels. A key on the bottom row switches between
+ * Latin, Hangul, Pinyin and Zhuyin (ime.c), the last three only when a
+ * font has their characters; L and R turn the Chinese candidate pages.
  */
 #ifndef DC_OSK_H
 #define DC_OSK_H
@@ -24,5 +26,7 @@ void osk_close(void);
  * buffer (or only measures when rgba is NULL). Returns the width. */
 int pvf_ui_text(uint8_t *rgba, int w, int h, int x, int y, int px,
                 const uint16_t *text, int n, uint32_t rgb);
+/* 1 when the overlay font (or a fallback font) has the character. */
+int pvf_ui_has(uint16_t c);
 
 #endif

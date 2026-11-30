@@ -59,7 +59,7 @@ static int hle_sceNpManagerGetNpId(char *npid)
  * The game picks its text from it where it has more than one: the Asian
  * release (PCSH00050) shows Traditional Chinese for English and Korean for
  * Korean. Default English (US). */
-static int system_language(void)
+int hle_system_language(void)
 {
     static int lang = -1;
     if (lang >= 0)
@@ -99,7 +99,7 @@ static int hle_sceNpManagerGetAccountRegion(char *country, int *language)
     memset(country, 0, 4);
     memcpy(country, "us", 2);
     if (language)
-        *language = system_language();
+        *language = hle_system_language();
     return 0;
 }
 
@@ -276,7 +276,7 @@ static int hle_sceImeDialogTerm(void)
 static int hle_sceAppUtilSystemParamGetInt(int id, int *value)
 {
     switch (id) {
-    case PARAM_ID_LANG: *value = system_language(); break;
+    case PARAM_ID_LANG: *value = hle_system_language(); break;
     case PARAM_ID_ENTER_BUTTON: *value = ENTER_BUTTON_CROSS; break;
     default: *value = 0; break;
     }

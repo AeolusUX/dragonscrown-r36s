@@ -40,6 +40,8 @@ There is no touch screen, so touch controls are not available.
 - `performance=0`: sharper picture, slower.
 - `language=korean`: Korean text on the Asian release (PCSH00050), which otherwise shows Traditional Chinese. The US release has English text only.
 
+The message keyboard's bottom row has a language key (ABC, 한글, 拼音, 注音) when a font with those characters is found, as on the Asian release. Hangul joins letters into syllables as you type; in Pinyin or Zhuyin, type a syllable (a tone is optional: 1-5 in Pinyin, the tone keys in Zhuyin), then move up to the candidate row and press A, or press X for the first one. L and R turn candidate pages.
+
 ## Reporting problems
 
 Each launch writes `dragonscrown/log.txt`: your device, firmware, RAM, the runtime build, any errors, and an fps and RAM summary when the game exits (also saved alone in `dragonscrown/perf.txt`). Quit with Select + Start so the summary is written, then attach `log.txt` to a new issue at https://github.com/AeolusUX/dragonscrown-r36s/issues and say which part of the game you were in. The log has no game data in it.

@@ -654,3 +654,23 @@ int pvf_ui_text(uint8_t *rgba, int w, int h, int x, int y, int px,
     pthread_mutex_unlock(&g_lock);
     return pen - x;
 }
+
+int pvf_ui_has(uint16_t c)
+{
+    pthread_mutex_lock(&g_lock);
+    if (!g_ui_tried) {
+        g_ui_tried = 1;
+        g_ui_face = load_face();
+    }
+    int has = 0;
+    if (g_ui_face) {
+        has = p_FT_Get_Char_Index(g_ui_face, c) != 0;
+        if (!has) {
+            load_fallbacks();
+            for (int k = 0; k < g_nfallback && !has; k++)
+                has = p_FT_Get_Char_Index(g_fallback[k], c) != 0;
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+    return has;
+}
