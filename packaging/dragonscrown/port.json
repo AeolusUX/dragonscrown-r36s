@@ -23,7 +23,13 @@
     "rtr": false,
     "exp": false,
     "runtime": [],
-    "store": [],
+    "store": [
+      {
+        "name": "PlayStation Store",
+        "gameurl": "https://store.playstation.com/en-us/product/UP0005-PCSE00019_00-DRAGONSCROWN0001",
+        "developerurl": ""
+      }
+    ],
     "availability": "paid",
     "reqs": [],
     "arch": [
