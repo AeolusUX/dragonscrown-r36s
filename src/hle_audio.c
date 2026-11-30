@@ -42,6 +42,7 @@ typedef struct {
     int vol[2];
     SDL_AudioDeviceID dev;
     int16_t *mix;   /* one buffer after volume */
+    int inflight;   /* an Output call is filling mix; release waits for 0 */
     struct timespec next; /* timing when there is no device */
 } Port;
 
@@ -139,6 +140,8 @@ void dcrt_audio_summary(char *out, size_t size)
              g_st.min_ms == 0xffffffffu ? 0 : g_st.min_ms);
 }
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+/* Signalled when a port's in-flight Output call finishes. */
+static pthread_cond_t g_idle = PTHREAD_COND_INITIALIZER;
 
 static int (*p_SDL_InitSubSystem)(Uint32);
 static SDL_AudioDeviceID (*p_SDL_OpenAudioDevice)(const char *, int,
@@ -186,6 +189,23 @@ static Port *get_port(int id)
     if (id < 0 || id >= AUDIO_MAX_PORTS || !g_ports[id].used)
         return NULL;
     return &g_ports[id];
+}
+
+/* Waits for an Output call that is filling this port's mix buffer, so the
+ * caller may then free or reallocate it. g_lock must be held; the Output
+ * call holds no lock while it mixes, so this cannot deadlock against it. */
+static void port_wait_idle(Port *p)
+{
+    while (p->inflight)
+        pthread_cond_wait(&g_idle, &g_lock);
+}
+
+static void output_done(Port *p)
+{
+    pthread_mutex_lock(&g_lock);
+    if (--p->inflight == 0)
+        pthread_cond_broadcast(&g_idle);
+    pthread_mutex_unlock(&g_lock);
 }
 
 static void open_device(Port *p, int id)
@@ -247,6 +267,8 @@ static int hle_sceAudioOutOpenPort(int type, int len, int freq, int mode)
     p->channels = mode == AUDIO_MODE_MONO ? 1 : 2;
     p->vol[0] = p->vol[1] = AUDIO_VOLUME_MAX;
     p->mix = malloc((size_t)len * (size_t)p->channels * sizeof(int16_t));
+    if (!p->mix)
+        fprintf(stderr, "[dcrt] audio: port %d: no memory for the mix buffer, timing only\n", id);
     open_device(p, id);
     pthread_mutex_unlock(&g_lock);
     fprintf(stderr, "[dcrt] audio: port %d open: type %d, %d samples, %d Hz, %s%s\n", id,
@@ -260,8 +282,10 @@ static int hle_sceAudioOutReleasePort(int id)
     pthread_mutex_lock(&g_lock);
     Port *p = get_port(id);
     if (p) {
+        port_wait_idle(p);
         close_device(p);
         free(p->mix);
+        p->mix = NULL;
         p->used = 0;
     }
     pthread_mutex_unlock(&g_lock);
@@ -314,14 +338,30 @@ static void level_stats(const Port *p, int id, const int16_t *buf)
 
 static int hle_sceAudioOutOutput(int id, const int16_t *buf)
 {
+    pthread_mutex_lock(&g_lock);
     Port *p = get_port(id);
-    if (!p)
+    if (!p) {
+        pthread_mutex_unlock(&g_lock);
         return (int)AUDIO_ERROR_INVALID_PORT;
-    if (!buf)
-        return 0; /* NULL waits for the previous buffer only */
+    }
+    if (!buf) { /* NULL waits for the previous buffer only */
+        pthread_mutex_unlock(&g_lock);
+        return 0;
+    }
+    if (!p->mix) { /* allocation failed at open: keep the timing only */
+        pthread_mutex_unlock(&g_lock);
+        sleep_buffer(p);
+        return 0;
+    }
+    /* From here until output_done() the port may not be released or
+     * reconfigured: both wait for inflight to reach 0, which is what keeps
+     * p->mix, p->len, p->channels and p->dev stable while they are used. */
+    p->inflight++;
+    pthread_mutex_unlock(&g_lock);
     level_stats(p, id, buf);
     if (!p->dev) {
         sleep_buffer(p);
+        output_done(p);
         return 0;
     }
     uint32_t n = p->len * (uint32_t)p->channels;
@@ -360,6 +400,7 @@ static int hle_sceAudioOutOutput(int id, const int16_t *buf)
     struct timespec ts = {0, 1000000};
     while (p_SDL_GetQueuedAudioSize(p->dev) > keep)
         nanosleep(&ts, NULL);
+    output_done(p);
     return 0;
 }
 
@@ -381,31 +422,39 @@ static int hle_sceAudioOutSetVolume(int id, int flag, const int *vol)
 
 static int hle_sceAudioOutSetConfig(int id, int len, int freq, int mode)
 {
+    /* Same limit OpenPort enforces: the mix buffer is sized from len. */
+    if (len > 65472)
+        return (int)AUDIO_ERROR_INVALID_SIZE;
     pthread_mutex_lock(&g_lock);
     Port *p = get_port(id);
     if (!p) {
         pthread_mutex_unlock(&g_lock);
         return (int)AUDIO_ERROR_INVALID_PORT;
     }
-    int changed = 0;
-    if (len > 0 && (uint32_t)len != p->len) {
-        p->len = (uint32_t)len;
-        changed = 1;
+    /* Work out the new shape first: a failed allocation must leave the port
+     * exactly as it was, or Output would use the old buffer with the new
+     * length. */
+    const uint32_t nlen = len > 0 ? (uint32_t)len : p->len;
+    const uint32_t nfreq = freq > 0 ? (uint32_t)freq : p->freq;
+    const int nch = mode >= 0 ? (mode == AUDIO_MODE_MONO ? 1 : 2) : p->channels;
+    if (nlen == p->len && nfreq == p->freq && nch == p->channels) {
+        pthread_mutex_unlock(&g_lock);
+        return 0;
     }
-    if (freq > 0 && (uint32_t)freq != p->freq) {
-        p->freq = (uint32_t)freq;
-        changed = 1;
+    port_wait_idle(p);
+    int16_t *mix = malloc((size_t)nlen * (size_t)nch * sizeof(int16_t));
+    if (!mix) {
+        fprintf(stderr, "[dcrt] audio: port %d: no memory for %u samples\n", id, nlen);
+        pthread_mutex_unlock(&g_lock);
+        return (int)AUDIO_ERROR_INVALID_SIZE;
     }
-    if (mode >= 0 && (mode == AUDIO_MODE_MONO ? 1 : 2) != p->channels) {
-        p->channels = mode == AUDIO_MODE_MONO ? 1 : 2;
-        changed = 1;
-    }
-    if (changed) {
-        free(p->mix);
-        p->mix = malloc((size_t)p->len * (size_t)p->channels * sizeof(int16_t));
-        close_device(p);
-        open_device(p, id);
-    }
+    free(p->mix);
+    p->mix = mix;
+    p->len = nlen;
+    p->freq = nfreq;
+    p->channels = nch;
+    close_device(p);
+    open_device(p, id);
     pthread_mutex_unlock(&g_lock);
     return 0;
 }

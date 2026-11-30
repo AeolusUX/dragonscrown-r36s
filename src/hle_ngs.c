@@ -418,6 +418,9 @@ static int hle_sceNgsSystemRelease(uint32_t sys)
     if (!s)
         return (int)NGS_ERROR_INVALID_ARG;
     lock();
+    /* The update loop may be inside a guest callback with our pointers in
+     * hand; bumping the generation is what makes it stop using them. */
+    g_generation++;
     for (int i = 0; i < s->nracks; i++)
         free_rack(s->racks[i]);
     free(s->racks);
@@ -1213,8 +1216,10 @@ static int at9_fetch(Voice *v, Module *m, float out[2])
 }
 
 /* Fills v->product from a player or ATRAC9 module; 1 when the voice has
- * finished. */
-static int player_process(Voice *v, Module *m)
+ * finished. gen is the generation the caller captured: a buffer callback can
+ * release this rack, which frees v and m and bumps g_generation, so the
+ * caller's pointers must not be used once that has happened. */
+static int player_process(Voice *v, Module *m, unsigned gen)
 {
     const int gran = v->rack->sys->granularity;
     const int at9 = m->id == M_ATRAC9;
@@ -1231,6 +1236,8 @@ static int player_process(Voice *v, Module *m)
     if (!m->primed) {
         if (!fetch(v, m, m->cur))
             ended = 1;
+        if (gen != g_generation)
+            return 1; /* the callback released the rack */
         m->prev[0] = m->cur[0];
         m->prev[1] = m->cur[1];
         m->primed = 1;
@@ -1250,6 +1257,8 @@ static int player_process(Voice *v, Module *m)
                 k++;
                 break;
             }
+            if (gen != g_generation)
+                return 1; /* the callback released the rack */
         }
     }
     for (; k < gran; k++)
@@ -1377,13 +1386,17 @@ static int hle_sceNgsSystemUpdate(uint32_t sys)
                 Module *md = &v->mod[m];
                 switch (md->id) {
                 case M_PLAYER:
-                case M_ATRAC9:
-                    if (player_process(v, md)) {
+                case M_ATRAC9: {
+                    const int done = player_process(v, md, gen);
+                    if (gen != g_generation)
+                        break; /* the callback released the rack: v is gone */
+                    if (done) {
                         finished = 1;
                         finished_module = md->id;
                     }
                     v->has_product = 1;
                     break;
+                }
                 case M_INMIX:
                     if (m == 0) {
                         memcpy(v->product, v->input, (size_t)gran * 2 * sizeof(float));
@@ -1396,10 +1409,14 @@ static int hle_sceNgsSystemUpdate(uint32_t sys)
                 default:
                     break; /* effects pass the sound through */
                 }
+                if (gen != g_generation)
+                    break; /* a module callback released the rack */
             }
         } else if (v->master_out) {
             memset(v->master_out, 0, (size_t)gran * 2 * sizeof(int16_t));
         }
+        if (gen != g_generation)
+            break; /* v, and possibly the rest of q, are freed */
         if (finished) {
             v->keyed_off = 1;
             v->state = V_FINALIZING;
@@ -1412,8 +1429,11 @@ static int hle_sceNgsSystemUpdate(uint32_t sys)
         }
         if (gen != g_generation)
             break;
-        if (v->has_product)
+        if (v->has_product) {
             deliver(v);
+            if (gen != g_generation)
+                break;
+        }
         v->frame_count++;
     }
     free(q);

@@ -35,6 +35,7 @@ typedef struct {
             uint32_t stack_size;
             pthread_t pt;
             int started;
+            int orphaned;   /* deleted while running: the thread frees itself */
             int exit_status;
             void *args;
             uint32_t arg_size;
@@ -373,13 +374,28 @@ static SceUID hle_sceKernelCreateThread(const char *name, uint32_t entry,
     return uid;
 }
 
+/* Runs when the thread leaves entry, including through sceKernelExitThread's
+ * pthread_exit. Only an orphaned thread frees its own slot: otherwise the
+ * handle still owns them and DeleteThread does it. */
+static void thread_slot_cleanup(void *arg)
+{
+    KObj *o = arg;
+    if (o->u.th.orphaned) {
+        free(o->u.th.args);
+        o->u.th.args = NULL;
+        obj_free(o);
+    }
+}
+
 static void *thread_trampoline(void *arg)
 {
     KObj *o = arg;
     t_self = (SceUID)(UID_BASE + 2 * (int)(o - g_obj));
     int (*entry)(uint32_t, void *) =
         (int (*)(uint32_t, void *))(uintptr_t)o->u.th.entry;
+    pthread_cleanup_push(thread_slot_cleanup, o);
     o->u.th.exit_status = entry(o->u.th.arg_size, o->u.th.args);
+    pthread_cleanup_pop(1);
     return NULL;
 }
 
@@ -438,9 +454,18 @@ static int hle_sceKernelDeleteThread(SceUID uid)
     KObj *o = obj_get(uid, OBJ_THREAD);
     if (!o)
         return SCE_KERNEL_ERROR_UNKNOWN_UID;
-    if (o->u.th.started)
+    if (o->u.th.started) {
+        /* Still running: the trampoline reads args and writes exit_status,
+         * so freeing either here would be a use-after-free — and returning
+         * the slot to the pool lets obj_new() hand it to another object
+         * before that write lands. Detach it and let it clean up itself. */
+        fprintf(stderr, "[dcrt] DeleteThread %d: still running, freed when it exits\n", uid);
         pthread_detach(o->u.th.pt);
+        o->u.th.orphaned = 1;
+        return SCE_OK;
+    }
     free(o->u.th.args);
+    o->u.th.args = NULL;
     obj_free(o);
     return SCE_OK;
 }
