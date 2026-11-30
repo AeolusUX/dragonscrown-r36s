@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Window, presentation and controller input through SDL2 and OpenGL ES
  * (3.1 for the GXM renderer, 2.0 as a fallback that only shows frames).
  * SDL2 and the GL library are loaded at run time with dlopen, so the

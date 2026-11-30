@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Tests ime.c: Hangul composition and the Zhuyin / Pinyin lookup. */
 #include <stdio.h>
 #include <string.h>

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Renames the title menu's PlayStation Store entry to "Exit Game" in the
  * game's memory, see menutext.c. File IO reports archive opens and reads.
  */

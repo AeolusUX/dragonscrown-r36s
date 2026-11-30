@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * HEVAG (PS Vita HE-ADPCM) predictor table, from Vita3K's codec/src/pcm.cpp
  * (Copyright (C) Vita3K team), which credits id-daemon and vgmstream.
  */

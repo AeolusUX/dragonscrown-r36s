@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Maps a parsed Vita module into this 32-bit ARM process and binds its
  * imports. armhf only.
  */

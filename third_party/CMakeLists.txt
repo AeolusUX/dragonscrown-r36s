@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Shader translation: Vita3K's GXP recompiler (vendored subset in vita3k/,
 # see vita3k/README.md) on top of glslang's SPIR-V builder and SPIRV-Cross.
 

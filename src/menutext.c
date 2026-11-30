@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Renames the title menu's "PlayStation Store" entry to "Exit Game" (the
  * entry itself quits, see sceAppUtilStoreBrowse in hle_net.c).
  *

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Local save management: automatic and manual backups, safe (atomic) save
  * writes, an integrity manifest, and import/restore from a folder. Saves stay
  * in the game's own format; backups are plain copies of the save folder.

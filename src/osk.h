@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * dcrt's own on-screen keyboard, standing in for the Vita's system text
  * input dialog (sceImeDialog). It is drawn over the game's picture and
  * takes the controller while open: D-pad or left stick moves, Cross types,

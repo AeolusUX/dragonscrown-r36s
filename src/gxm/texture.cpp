@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // GXM texture decoding and upload for OpenGL ES 3.1. The memory layout walk
 // (mips, cube faces, alignment), the decoders and the swizzle tables are
 // Vita3K's (renderer/src/texture/cache.cpp, renderer/src/gl/texture.cpp and

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Native implementations of Vita system calls, registered by name. Names
  * are resolved to NIDs through the vita-headers database at startup, so a
  * typo shows up as a warning instead of a silent miss.

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Small system libraries: sysmodule, controller, power, clock, display,
  * app manager.
  */

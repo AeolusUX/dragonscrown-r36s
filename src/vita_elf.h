@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Reader for Vita executables: plain ELF or SELF with unencrypted segments.
  * Portable C: builds on any little-endian host, so the parser can be tested
  * on a PC as well as on the handheld.

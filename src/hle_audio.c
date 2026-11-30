@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * SceAudio output ports on SDL2 audio. Each Vita port becomes an SDL audio
  * device fed with SDL_QueueAudio. sceAudioOutOutput blocks like on the Vita:
  * it returns once no more than about two buffers are waiting, which also

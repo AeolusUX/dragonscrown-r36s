@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * GXM (the Vita GPU API) on OpenGL ES 3.1. The game's calls are recorded
  * into context state and each sceGxmDraw is issued to GL right away; every
  * colour surface the game renders to becomes a GL framebuffer, which is

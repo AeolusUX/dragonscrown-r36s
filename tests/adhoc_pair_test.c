@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Host test: two processes in separate network namespaces play host and
  * joiner through the HLE matching functions. */
 #include <stdio.h>

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * dcrt: Dragon's Crown Vita runtime, phase 1.
  *   dcrt [--run] <eboot.bin>
  * Without --run it maps the executable, binds imports and reports. With --run

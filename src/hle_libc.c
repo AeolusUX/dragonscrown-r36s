@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * SceLibc, SceLibm and SceLibstdcxx imports. Most functions have the same
  * prototype and ABI as glibc's, so they bind straight to the host library.
  * FILE-based calls and Dinkumware internals get small wrappers.

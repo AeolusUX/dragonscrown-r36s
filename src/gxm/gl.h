@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // OpenGL ES 3.1 entry points for the GXM renderer, loaded at run time
 // through the video module (SDL_GL_GetProcAddress), so dcrt needs no GL
 // library at link time.

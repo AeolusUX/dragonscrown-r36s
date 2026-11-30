@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Stand-in for Vita3K's util/fs.h: just what the shader recompiler uses.
 #pragma once
 

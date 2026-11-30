@@ -311,10 +311,27 @@ my own hardware. Bug reports are welcome, as for any other project.
 
 ## License
 
-GPL-2.0-or-later (see `LICENSE`), so code from Vita3K (GPL-2.0-or-later) can
-be reused. The generated `src/nid_db.c` comes from the
-[vita-headers](https://github.com/vitasdk/vita-headers) database, MIT
-licensed (`licenses/vita-headers-MIT.txt`). The keyboard's Zhuyin/Pinyin character table
-(`src/ime_table.h`, made by `tools/gen_ime_table.py`) comes from
-[libchewing-data](https://github.com/chewing/libchewing-data),
-LGPL-2.1-or-later (`LICENSE.libchewing-data.txt` in the port's licenses).
+GPL-3.0-or-later (see `LICENSE`). Until 2026-11-30 dcrt was
+GPL-2.0-or-later; it moved to GPLv3 so that Apache-2.0 code (SPIRV-Cross
+already, and other ports' code in future) can be combined with it.
+
+Third-party parts, each with its licence in `licenses/` here or in the
+port's `licenses/` folder:
+
+- The [Vita3K](https://github.com/Vita3K/Vita3K) subset in
+  `third_party/vita3k` (shader recompiler and GXM helpers) and the parts of
+  dcrt written after Vita3K: GPL-2.0-or-later per file, used here under
+  GPLv3. The PVRTC decoder in that subset is Imagination Technologies' MIT
+  code.
+- [LibAtrac9](https://github.com/Thealexbarney/LibAtrac9): MIT.
+- [glslang](https://github.com/KhronosGroup/glslang): BSD-3-Clause and
+  other permissive licences.
+- [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross): Apache-2.0.
+- [{fmt}](https://github.com/fmtlib/fmt): MIT.
+- The generated `src/nid_db.c` comes from the
+  [vita-headers](https://github.com/vitasdk/vita-headers) database: MIT
+  (`licenses/vita-headers-MIT.txt`).
+- The keyboard's Zhuyin/Pinyin character table (`src/ime_table.h`, made by
+  `tools/gen_ime_table.py`) comes from
+  [libchewing-data](https://github.com/chewing/libchewing-data):
+  LGPL-2.1-or-later (`LICENSE.libchewing-data.txt` in the port's licenses).

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * SceUlt user-level threads, run as host threads. A runtime only records
  * its limits; each ulthread becomes a pthread that runs the entry and can be
  * joined. Ulthreads on a Vita are cooperative within a few worker threads;

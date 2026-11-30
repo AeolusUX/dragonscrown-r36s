@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Input methods for the on-screen keyboard: see ime.h.
  */
 #include "ime.h"

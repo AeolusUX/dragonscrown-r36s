@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * NGS, the Vita's voice mixing engine, in software. Behaviour follows
  * Vita3K's ngs (Copyright (C) Vita3K team).
  *

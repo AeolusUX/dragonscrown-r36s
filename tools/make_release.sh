@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds the pre-release zip: the runtime, launcher, licences and setup
 # notes only. It never takes game files; it stops if anything outside the
 # allowlist ends up in the package.

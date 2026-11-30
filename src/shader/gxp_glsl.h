@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * C interface to Vita3K's GXP shader recompiler: turns a GXM program into
  * GLSL ES source for the host GPU.
  */

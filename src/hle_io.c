@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * File IO. Vita device paths are mapped onto host folders:
  *   app0:          -> DCRT_APP0 (default: current directory)
  *   savedata0:, ux0:data/ -> DCRT_SAVE (default: ./save)

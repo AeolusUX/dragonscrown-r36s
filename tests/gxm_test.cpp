@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Desktop check of the GXM renderer: draws with the vita2d shaders (MIT,
 // tests/data/vita2d) through the same entry points the game calls, reads
 // the pixels back and checks them. Runs on x86-64 Linux with a software

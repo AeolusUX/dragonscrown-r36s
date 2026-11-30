@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Host test for savemgr.c (safe writes, backups, manifest check, import) and
  * menutext.c (the Exit Game label edit), on synthetic data only.
  */

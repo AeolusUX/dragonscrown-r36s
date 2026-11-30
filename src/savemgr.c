@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Local save management, see savemgr.h. Plain C on POSIX file calls: no
  * background service and no dependencies. The save folder is small (a few
  * files), so backups are whole-folder copies.

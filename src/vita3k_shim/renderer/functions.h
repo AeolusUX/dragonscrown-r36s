@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Stand-in for Vita3K's renderer/functions.h: only the texture helpers in
 // renderer/src/texture/format.cpp, which dcrt builds as they are.
 #pragma once

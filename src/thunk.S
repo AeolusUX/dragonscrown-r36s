@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Common entry for unimplemented imports. Each per-import thunk loads its
  * import index into r12 and jumps here. We save r0-r3 so the dispatcher can
  * log the first four arguments, call it, and return its r0 to the game.

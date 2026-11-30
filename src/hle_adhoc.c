@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Local wireless play ("ad hoc") over the handheld's own Wi-Fi network.
  *
  * A PS Vita builds a private Wi-Fi link between consoles for ad hoc play,

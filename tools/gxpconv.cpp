@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // gxpconv: translate GXP shader files to GLSL ES with Vita3K's recompiler,
 // then compile the result with glslang to check it is valid GLSL ES.
 //   gxpconv [-o dir] file.gxp...

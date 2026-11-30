@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * ScePvf, the Vita's font library, on FreeType with an ordinary TrueType or
  * OpenType font in place of the Vita's own fonts (which can't be shipped).
  *

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Redirects one function of the game's own code to a native function.
  */
 #ifndef DC_GUEST_PATCH_H

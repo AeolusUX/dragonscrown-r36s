@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Stand-in for Vita3K's util/log.h: the same LOG_* macros on top of fmt,
 // without spdlog or boost. Messages go to stderr with a [vita3k] tag.
 // LOG_DEBUG and LOG_TRACE print only when DCRT_SHADER_DEBUG is set.

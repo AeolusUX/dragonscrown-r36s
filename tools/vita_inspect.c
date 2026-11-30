@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * vita-inspect: list a Vita executable's segments and imports by name.
  * Runs on any host. Prints names only; never writes game code anywhere.
  */

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * A small .zip reader (stored and deflate entries), for save imports.
  */
 #ifndef DC_ZIPREAD_H

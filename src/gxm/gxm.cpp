@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // GXM on OpenGL ES 3.1. The structure follows Vita3K's SceGxm module and its
 // OpenGL renderer (modules/SceGxm/SceGxm.cpp, renderer/src/gl), reduced to a
 // synchronous renderer: the game's calls update the context state and every

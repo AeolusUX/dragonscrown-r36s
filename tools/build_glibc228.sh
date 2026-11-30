@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds dcrt-glibc2.28: the armhf runtime linked against glibc 2.28, for
 # firmware with an older userland (ArkOS ships glibc 2.30). The launcher
 # picks it when the normal dcrt cannot start (glibc older than 2.38).

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * See zipread.h. Reads the central directory at the end of the archive,
  * then each local entry; deflate goes through zlib. Archives up to 64 MB
  * and entries up to 32 MB (a Dragon's Crown save is about 2 MB).

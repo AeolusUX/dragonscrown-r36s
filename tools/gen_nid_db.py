@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Generate src/nid_db.c from the vitasdk vita-headers NID database.
 
 Usage: gen_nid_db.py <vita-headers/db> <output.c>

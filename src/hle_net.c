@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Offline replies for networking, PSN, trophies and common dialogs, plus
  * system settings. The internet is reported as disconnected and the user
  * as signed out of PSN, so the game skips online features. Local wireless

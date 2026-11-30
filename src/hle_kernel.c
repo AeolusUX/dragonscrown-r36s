@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Kernel: memory blocks, threads, mutexes, lightweight mutexes, event flags,
  * time. Built on pthreads and mmap.
  */

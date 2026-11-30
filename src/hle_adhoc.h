@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Local wireless play over Wi-Fi (hle_adhoc.c). */
 #ifndef DC_HLE_ADHOC_H
 #define DC_HLE_ADHOC_H

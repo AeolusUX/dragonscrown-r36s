@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * On-screen keyboard: see osk.h. The panel is drawn into a 960x544 RGBA
  * picture (the Vita's screen size, so it scales with the game's) that
  * video.c lays over each frame while the keyboard is open.

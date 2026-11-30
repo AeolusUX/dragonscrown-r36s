@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Vita relocation entries used by variable imports.
  */
 #ifndef DC_RELOC_H

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * Variable import relocation. The entry formats and relocation codes follow
  * Vita3K's kernel/src/relocation.cpp (GPL-2.0-or-later, Vita3K team), which
  * in turn follows vita-toolchain's sce-elf.h. Only the two formats that
