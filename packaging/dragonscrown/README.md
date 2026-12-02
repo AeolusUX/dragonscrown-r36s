@@ -19,6 +19,8 @@ The buttons keep the Vita's positions.
 | D-pad | Vita D-pad |
 | Left stick | Vita left stick |
 | Right stick | Vita right stick |
+| Hold L2 + D-pad | Steer the Vita left stick |
+| Hold R2 + face buttons | Steer the Vita right stick (top/up, bottom/down, left/left, right/right) |
 | A | Circle |
 | B | Cross |
 | X | Triangle |
@@ -29,6 +31,8 @@ The buttons keep the Vita's positions.
 | Start | Start |
 | Select + Start | Quit |
 | Select + L1 + R1 (hold 1 s) | Back up the save |
+
+You can set movement to the D-pad in the game's own options if you want to move without holding L2.
 
 There is no touch screen, so touch controls are not available.
 
