@@ -303,11 +303,7 @@ Zhuyin input (`tests/ime_test.c`): `ctest --test-dir build -R 'savemgr|ime'`.
 
 ## AI assistance
 
-This port was developed with the help of Claude, Anthropic's AI assistant.
-I had extra usage available this week and used it to start the project:
-Claude wrote much of the code and documentation, and ran the builds and
-on-device tests, under my direction. I review the changes and test them on
-my own hardware. Bug reports are welcome, as for any other project.
+This port was developed with the help of Claude, Anthropic's AI assistant. I review the changes and test them on my own hardware. Bug reports are welcome, as for any other project.
 
 ## License
 
