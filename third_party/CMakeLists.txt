@@ -66,6 +66,7 @@ find_path(GLES3_INCLUDE_DIR GLES3/gl31.h)
 if(GLES3_INCLUDE_DIR)
   add_library(gxm_gl STATIC ${CMAKE_SOURCE_DIR}/src/gxm/gxm.cpp
               ${CMAKE_SOURCE_DIR}/src/gxm/texture.cpp
+              ${CMAKE_SOURCE_DIR}/src/gxm/etc2_cache.cpp
               ${CMAKE_SOURCE_DIR}/src/gxm/gl.cpp)
   set_target_properties(gxm_gl PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
   target_include_directories(gxm_gl PUBLIC ${CMAKE_SOURCE_DIR}/src ${GLES3_INCLUDE_DIR})

@@ -728,6 +728,7 @@ void async_worker() {
             g_async.todo.pop_front();
         }
         dcgxm::async_decode(j->tex, j->src.data(), j->rgba, j->w, j->h);
+        dcgxm::capture_etc2_source(j->tex, j->hash, j->rgba.data());
         j->src.clear();
         j->src.shrink_to_fit();
         std::lock_guard<std::mutex> l(g_async.m);
@@ -964,7 +965,15 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
         static const uint32_t async_min = std::getenv("DCRT_ASYNC_TEX_MIN")
             ? static_cast<uint32_t>(std::strtoul(std::getenv("DCRT_ASYNC_TEX_MIN"), nullptr, 10)) : 1024u;
         uint32_t src_bytes = 0;
-        if (changed && g_async_tex && dcgxm::async_candidate(t, src_bytes, async_min) && src_bytes <= e.size) {
+        bool cached = false;
+        if (changed) {
+            ProfTimer pt(PROF_TEX_UPLOAD);
+            cached = dcgxm::try_etc2_texture(t, h);
+        }
+        if (cached) {
+            e.hash = h;
+            e.ok = true;
+        } else if (changed && g_async_tex && dcgxm::async_candidate(t, src_bytes, async_min) && src_bytes <= e.size) {
             ProfTimer pt(PROF_TEX_UPLOAD);
             e.hash = h;
             if (upload) {
@@ -997,7 +1006,7 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
             e.hash = h;
             while (glGetError() != GL_NO_ERROR) {}
             const auto t0 = std::chrono::steady_clock::now();
-            e.ok = dcgxm::upload_texture(t);
+            e.ok = dcgxm::upload_texture(t, h);
             // Uploads slow enough to show as a hitch (DCRT_TRACE_GXM=1).
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             static int slow_logged;

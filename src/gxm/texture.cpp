@@ -5,6 +5,7 @@
 // texture_formats.cpp); the format choice is reworked for GLES, which has no
 // 16-bit normalized, BGRA or RGTC/BPTC formats in core.
 #include "texture.h"
+#include "etc2_cache.h"
 #include "../video.h"
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -431,7 +433,115 @@ void async_upload(const uint8_t *rgba, uint32_t w, uint32_t h) {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 }
 
-bool upload_texture(const SceGxmTexture &gxm_texture) {
+namespace {
+
+struct Etc2Slot {
+    uint64_t key;
+    uint32_t source_width, source_height, width, height;
+    int bc;
+
+    std::string path(const char *dir, const char *extension) const {
+        char name[96];
+        std::snprintf(name, sizeof name, "%016llx_%ux%u_%ux%u_1_%08x%s",
+            static_cast<unsigned long long>(key), source_width, source_height,
+            width, height, bc != 1 ? 1u : 0u, extension);
+        return (std::filesystem::path(dir) / name).string();
+    }
+};
+
+bool etc2_slot(const SceGxmTexture &t, uint64_t hash, Etc2Slot &slot) {
+    if (g_s3tc || t.texture_type() != SCE_GXM_TEXTURE_SWIZZLED || t.gamma_mode)
+        return false;
+    const auto base = gxm::get_base_format(gxm::get_format(t));
+    const int bc = base == SCE_GXM_TEXTURE_BASE_FORMAT_UBC1 ? 1
+        : base == SCE_GXM_TEXTURE_BASE_FORMAT_UBC2 ? 2
+        : base == SCE_GXM_TEXTURE_BASE_FORMAT_UBC3 ? 3 : 0;
+    const uint32_t w = gxm::get_width(t), h = gxm::get_height(t);
+    if (!bc || w < 8 || h < 8 || w % 4 || h % 4 || get_upload_mip(t.true_mip_count(), w, h) != 1)
+        return false;
+    const auto threshold = half_threshold();
+    const bool half = threshold && std::max(w, h) >= threshold && w % 8 == 0 && h % 8 == 0;
+    slot = {hash ^ (static_cast<uint64_t>(bc) << 60), w, h, w >> half, h >> half, bc};
+    return uint64_t(slot.width) * slot.height <= etc2_max_pixels;
+}
+
+bool trace_etc2() {
+    static const bool trace = [] {
+        const char *e = std::getenv("DCRT_TRACE_GXM");
+        return e && *e && std::strcmp(e, "0") != 0;
+    }();
+    return trace;
+}
+
+bool read_etc2(const std::string &path, const Etc2Slot &slot, Etc2Header &header, std::vector<uint8_t> &blocks) {
+    const auto close_file = [](FILE *file) { std::fclose(file); };
+    const std::unique_ptr<FILE, decltype(close_file)> file(std::fopen(path.c_str(), "rb"), close_file);
+    if (!file || std::fread(&header, sizeof header, 1, file.get()) != 1 ||
+        std::memcmp(header.magic, "DCRTETC2", 8) || header.version != 1 || header.source_hash != slot.key ||
+        header.source_width != slot.source_width || header.source_height != slot.source_height ||
+        header.width != slot.width || header.height != slot.height || header.mip_count != 1 ||
+        (header.format != etc2_rgb8 && header.format != etc2_rgba8))
+        return false;
+    const size_t block_bytes = header.format == etc2_rgba8 ? 16 : 8;
+    const size_t bytes = size_t((slot.width + 3) / 4) * ((slot.height + 3) / 4) * block_bytes;
+    if (bytes != header.payload_size)
+        return false;
+    blocks.resize(bytes);
+    return std::fread(blocks.data(), 1, bytes, file.get()) == bytes &&
+        std::fgetc(file.get()) == EOF && !std::ferror(file.get()) &&
+        etc2_checksum(blocks.data(), bytes) == header.payload_hash;
+}
+
+} // namespace
+
+bool try_etc2_texture(const SceGxmTexture &t, uint64_t hash) {
+    static const char *const dir = std::getenv("DCRT_ETC2_CACHE");
+    Etc2Slot slot{};
+    if (!dir || !*dir || !etc2_slot(t, hash, slot))
+        return false;
+
+    const auto path = slot.path(dir, ".etc2");
+    Etc2Header header{};
+    std::vector<uint8_t> blocks;
+    static uint64_t hits, misses, rejections;
+    if (!read_etc2(path, slot, header, blocks)) {
+        if (trace_etc2())
+            std::fprintf(stderr, "[dcrt] ETC2 cache miss %llu: %s\n", (unsigned long long)++misses, path.c_str());
+        return false;
+    }
+    while (glGetError() != GL_NO_ERROR) {}
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glCompressedTexImage2D(GL_TEXTURE_2D, 0, header.format, slot.width, slot.height, 0,
+        static_cast<GLsizei>(blocks.size()), blocks.data());
+    if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
+        if (trace_etc2())
+            std::fprintf(stderr, "[dcrt] ETC2 upload rejected %llu: %#x %s\n",
+                (unsigned long long)++rejections, error, path.c_str());
+        return false;
+    }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+    if (trace_etc2())
+        std::fprintf(stderr, "[dcrt] ETC2 cache hit %llu: %zu bytes format %#x %s\n",
+            (unsigned long long)++hits, blocks.size(), header.format, path.c_str());
+    return true;
+}
+
+void capture_etc2_source(const SceGxmTexture &t, uint64_t hash, const uint8_t *rgba) {
+    static const char *const dir = std::getenv("DCRT_ETC2_CAPTURE");
+    Etc2Slot slot{};
+    if (!dir || !*dir || !etc2_slot(t, hash, slot))
+        return;
+    const auto path = slot.path(dir, ".rgba");
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec) || ec)
+        return;
+    std::filesystem::create_directories(dir, ec);
+    if (!ec && etc2_write_file(path, nullptr, 0, rgba, size_t(slot.width) * slot.height * 4) && trace_etc2())
+        std::fprintf(stderr, "[dcrt] ETC2 capture: %s\n", path.c_str());
+}
+
+bool upload_texture(const SceGxmTexture &gxm_texture, uint64_t source_hash) {
     const SceGxmTextureFormat fmt = gxm::get_format(gxm_texture);
     const SceGxmTextureBaseFormat base_format = gxm::get_base_format(fmt);
     const auto texture_type = gxm_texture.texture_type();
@@ -598,6 +708,8 @@ bool upload_texture(const SceGxmTexture &gxm_texture) {
             decoded.resize(size_t(pixels_per_stride >> half) * (memory_height >> half) * 4);
             decode_bc_swizzled(decoded.data(), static_cast<const uint8_t *>(pixels), pixels_per_stride, memory_height,
                 bc_fmt, half);
+            if (mip_index == 0 && face == 0 && width == pixels_per_stride && height == memory_height)
+                capture_etc2_source(gxm_texture, source_hash, decoded.data());
             pixels = decoded.data();
             bpp = 32;
             upload_format = SCE_GXM_TEXTURE_BASE_FORMAT_U8U8U8U8;

@@ -14,6 +14,8 @@ sce_sys/
 sce_pfs/
 sce_module/
 shadercache/
+*.etc2
+*.rgba
 # The package ships an empty gamedata folder with only this placeholder.
 !/packaging/dragonscrown/dragonscrown/gamedata/
 /packaging/dragonscrown/dragonscrown/gamedata/*

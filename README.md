@@ -252,6 +252,23 @@ and reports. `tools/make_release.sh <dcrt> <zip> [dcrt-glibc2.28]` builds
 the pre-release zip. `tools/build_glibc228.sh` builds the glibc 2.28
 runtime (see `packaging/dragonscrown/README.md`).
 
+### Optional offline ETC2 cache
+
+This experiment follows [the Odin Sphere runtime's cache workflow](https://github.com/AeolusUX/odinsphere-r36s/blob/2b33e72/README.md#about-the-frame-rate). The handheld uses prebuilt ETC2 blocks when a matching file is present. A missing file, invalid file, or rejected upload takes the usual texture path, including the existing background portrait decoder.
+
+1. For a capture session, set `DCRT_ETC2_CAPTURE` to a writable directory before starting `dcrt`. With PortMaster, export it in the launcher before the runtime call. Play the scenes you want to cover, then copy the captured `.rgba` files to your computer.
+2. On Linux or WSL, build and run the standalone encoder. Its CMake project fetches a pinned Etc2Comp revision on first configure.
+
+   ```sh
+   cmake -S tools/etc2 -B build-etc2 -DCMAKE_BUILD_TYPE=Release
+   cmake --build build-etc2 -j
+   ./build-etc2/dcrt-etc2-build /path/to/capture /path/to/cache
+   ```
+
+3. Copy the cache directory to the handheld. Set `DCRT_ETC2_CACHE` to that directory and remove the capture export for normal play. `DCRT_TRACE_GXM=1` logs hits, misses, rejected uploads, and compressed upload sizes and formats.
+
+The cache covers single-level swizzled BC1–BC3 textures without gamma flags on drivers that lack S3TC. The key uses the texture contents, BC format, original size, and upload size. Capture with the same render size and `DCRT_TEX_HALF` setting you intend to play with so half-size textures can match. Captures can use several megabytes per texture. Keep captures and generated caches local to your own game installation.
+
 ## Tests
 
 `tests/make_synthetic.py` builds a tiny Vita executable made from a few

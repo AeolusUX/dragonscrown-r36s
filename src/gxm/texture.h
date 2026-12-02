@@ -20,7 +20,11 @@ uint32_t texture_source_size(const SceGxmTexture &texture);
 // Decodes the texture from guest memory and uploads all of its levels to
 // the texture object bound to texture_target(). Returns false when the
 // format cannot be shown (the texture is then left as is).
-bool upload_texture(const SceGxmTexture &texture);
+bool upload_texture(const SceGxmTexture &texture, uint64_t source_hash);
+
+// Optional OCRT-style prepared cache. No encoding happens in the runtime.
+bool try_etc2_texture(const SceGxmTexture &texture, uint64_t source_hash);
+void capture_etc2_source(const SceGxmTexture &texture, uint64_t source_hash, const uint8_t *rgba);
 
 // Background decoding of big BC1-3 textures (see gxm.cpp): whether one
 // qualifies (and the bytes of guest memory it reads), the decode itself (any
