@@ -363,8 +363,12 @@ int main(int argc, char **argv)
         if (video_cache_notice() != 0)
             return 1;
         fprintf(stderr, "[dcrt] Building texture cache...\n");
-        for (;;)
-            pause();
+        /* Keep presenting while the encoder runs so KMS can complete the
+         * initial page flip and keep the notice visible. */
+        for (;;) {
+            usleep(100000);
+            video_refresh_if_idle(0);
+        }
     }
     install_fault_handlers();
     print_system_info();
