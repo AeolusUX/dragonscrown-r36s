@@ -11,12 +11,16 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include <gxm/functions.h>
@@ -473,6 +477,53 @@ bool trace_etc2() {
     return trace;
 }
 
+// The normal launcher stages a bounded sample without writing on the draw
+// thread. Each finished capture is useful even if the game exits abruptly.
+class Etc2CaptureQueue {
+public:
+    Etc2CaptureQueue() { std::thread([this] { run(); }).detach(); }
+
+    void enqueue(std::string path, const uint8_t *rgba, size_t bytes) {
+        std::lock_guard lock(mutex);
+        if (staged + bytes > 32u * 1024 * 1024 || pending + bytes > 8u * 1024 * 1024 ||
+            seen.size() >= 128 || !seen.emplace(path).second)
+            return;
+        jobs.push_back({std::move(path), {rgba, rgba + bytes}});
+        staged += bytes;
+        pending += bytes;
+        ready.notify_one();
+    }
+
+private:
+    struct Job {
+        std::string path;
+        std::vector<uint8_t> rgba;
+    };
+
+    void run() {
+        for (;;) {
+            Job job;
+            {
+                std::unique_lock lock(mutex);
+                ready.wait(lock, [this] { return !jobs.empty(); });
+                job = std::move(jobs.front());
+                jobs.pop_front();
+            }
+            std::error_code ec;
+            if (!std::filesystem::exists(job.path, ec) && !ec)
+                etc2_write_file(job.path, nullptr, 0, job.rgba.data(), job.rgba.size());
+            std::lock_guard lock(mutex);
+            pending -= job.rgba.size();
+        }
+    }
+
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::deque<Job> jobs;
+    std::unordered_set<std::string> seen;
+    size_t staged = 0, pending = 0;
+};
+
 bool read_etc2(const std::string &path, const Etc2Slot &slot, Etc2Header &header, std::vector<uint8_t> &blocks) {
     const auto close_file = [](FILE *file) { std::fclose(file); };
     const std::unique_ptr<FILE, decltype(close_file)> file(std::fopen(path.c_str(), "rb"), close_file);
@@ -533,11 +584,23 @@ void capture_etc2_source(const SceGxmTexture &t, uint64_t hash, const uint8_t *r
     if (!dir || !*dir || !etc2_slot(t, hash, slot))
         return;
     const auto path = slot.path(dir, ".rgba");
+    const size_t bytes = size_t(slot.width) * slot.height * 4;
+    static const bool automatic = std::getenv("DCRT_ETC2_CAPTURE_AUTO") != nullptr;
+    if (automatic) {
+        try {
+            // The detached writer lives until the process exits.
+            static auto *queue = new Etc2CaptureQueue;
+            queue->enqueue(path, rgba, bytes);
+        } catch (const std::exception &) {
+            // Staging is optional on memory-constrained devices.
+        }
+        return;
+    }
     std::error_code ec;
     if (std::filesystem::exists(path, ec) || ec)
         return;
     std::filesystem::create_directories(dir, ec);
-    if (!ec && etc2_write_file(path, nullptr, 0, rgba, size_t(slot.width) * slot.height * 4) && trace_etc2())
+    if (!ec && etc2_write_file(path, nullptr, 0, rgba, bytes) && trace_etc2())
         std::fprintf(stderr, "[dcrt] ETC2 capture: %s\n", path.c_str());
 }
 

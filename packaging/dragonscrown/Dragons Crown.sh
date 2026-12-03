@@ -53,7 +53,46 @@ fi
 $GPTOKEYB "$BINARY" &
 pm_platform_helper "$GAMEDIR/$BINARY"
 
+prepare_cache=0
+cache="$GAMEDIR/texturecache"
+capture="$cache/capture"
+encoder="$GAMEDIR/dcrt-etc2-build"
+if [ "${DCRT_ETC2_AUTO:-1}" != 0 ] && [ -f "$encoder" ] &&
+   [ -z "${DCRT_ETC2_CACHE:-}" ] && [ -z "${DCRT_ETC2_CAPTURE:-}" ]; then
+  $ESUDO chmod +x "$encoder" 2>/dev/null
+  if [ -x "$encoder" ]; then
+    if compgen -G "$cache/*.etc2" >/dev/null; then
+      export DCRT_ETC2_CACHE="$cache"
+    fi
+    if [ ! -f "$cache/.initial-build-v1" ] && mkdir -p "$capture"; then
+      prepare_cache=1
+      if ! compgen -G "$capture/*.rgba" >/dev/null; then
+        export DCRT_ETC2_CAPTURE="$capture"
+        export DCRT_ETC2_CAPTURE_AUTO=1
+      fi
+    fi
+  fi
+fi
+
 ./$BINARY --run gamedata/eboot.bin
-echo "=== $BINARY exited with code $? ==="
+game_status=$?
+echo "=== $BINARY exited with code $game_status ==="
+
+if [ "$prepare_cache" = 1 ] && [ "$game_status" = 0 ]; then
+  for texture in "$capture"/*.rgba; do
+    [ -f "$texture" ] || break
+    echo "Preparing textures for the next launch..."
+    encode=("$encoder" "$capture" "$cache" --consume)
+    if command -v timeout >/dev/null 2>&1; then
+      encode=(timeout 120 "${encode[@]}")
+    fi
+    if "${encode[@]}"; then
+      touch "$cache/.initial-build-v1"
+    else
+      echo "Texture preparation stopped. Completed entries can still be used."
+    fi
+    break
+  done
+fi
 
 pm_finish

@@ -3,13 +3,15 @@
 # Builds the pre-release zip: the runtime, launcher, licences and setup
 # notes only. It never takes game files; it stops if anything outside the
 # allowlist ends up in the package.
-# Usage: tools/make_release.sh <armhf dcrt> <out.zip> [dcrt-glibc2.28]
+# Usage: tools/make_release.sh <armhf dcrt> <out.zip> [dcrt-glibc2.28] [encoder encoder-license]
 # The optional third file is the glibc 2.28 build the launcher falls back to
 # when dcrt needs a newer glibc than the system has (tools/build_glibc228.sh).
 set -eu
 dcrt=$1
 out=$(realpath -m "$2")
 old=${3:-}
+encoder=${4:-}
+encoder_license=${5:-}
 here=$(cd "$(dirname "$0")/.." && pwd)
 pkg=$here/packaging/dragonscrown
 tmp=$(mktemp -d)
@@ -25,8 +27,14 @@ if [ -n "$old" ]; then
   cp "$old" "$tmp/dragonscrown/dcrt-glibc2.28"
   chmod +x "$tmp/dragonscrown/dcrt-glibc2.28"
 fi
+if [ -n "$encoder" ]; then
+  file "$encoder" | grep -q 'ELF 32-bit LSB.*ARM' || { echo "not an armhf encoder: $encoder" >&2; exit 1; }
+  cp "$encoder" "$tmp/dragonscrown/dcrt-etc2-build"
+  cp "$encoder_license" "$tmp/dragonscrown/licenses/LICENSE.etc2comp.txt"
+  chmod +x "$tmp/dragonscrown/dcrt-etc2-build"
+fi
 # Everything allowed in the package.
-bad=$(cd "$tmp" && find . -type f | grep -v -E '^\./(Dragons Crown\.sh|dragonscrown/(dcrt|dcrt-glibc2\.28|README\.md|port\.json|gameinfo\.xml|cover\.png|screenshot\.png|gamedata/README\.txt|licenses/LICENSE\.[a-z0-9-]+\.txt))$' || true)
+bad=$(cd "$tmp" && find . -type f | grep -v -E '^\./(Dragons Crown\.sh|dragonscrown/(dcrt|dcrt-glibc2\.28|dcrt-etc2-build|README\.md|port\.json|gameinfo\.xml|cover\.png|screenshot\.png|gamedata/README\.txt|licenses/LICENSE\.[a-z0-9-]+\.txt))$' || true)
 if [ -n "$bad" ]; then
   echo "refusing to package unexpected files:" >&2
   echo "$bad" >&2

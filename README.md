@@ -252,9 +252,13 @@ and reports. `tools/make_release.sh <dcrt> <zip> [dcrt-glibc2.28]` builds
 the pre-release zip. `tools/build_glibc228.sh` builds the glibc 2.28
 runtime (see `packaging/dragonscrown/README.md`).
 
-### Optional offline ETC2 cache
+### Automatic texture cache
 
-This experiment follows [the Odin Sphere runtime's cache workflow](https://github.com/AeolusUX/odinsphere-r36s/blob/2b33e72/README.md#about-the-frame-rate). The handheld uses prebuilt ETC2 blocks when a matching file is present. A missing file, invalid file, or rejected upload takes the usual texture path, including the existing background portrait decoder.
+The packaged port prepares an initial ETC2 texture cache on the handheld. Start and play as usual. On the first session, dcrt stages a limited sample of textures it encounters. After you quit normally, the launcher finishes encoding before returning to Ports. The next launch can use those entries immediately. Textures outside that sample keep using the regular decoder. Set `DCRT_ETC2_AUTO=0` in the launcher environment to disable automatic preparation and use.
+
+The cache uses [the Odin Sphere runtime's file format and workflow](https://github.com/AeolusUX/odinsphere-r36s/blob/2b33e72/README.md#about-the-frame-rate). A missing file, invalid file, or rejected upload takes the usual texture path, including the existing background portrait decoder.
+
+#### Manual capture for development
 
 1. For a capture session, set `DCRT_ETC2_CAPTURE` to a writable directory before starting `dcrt`. With PortMaster, export it in the launcher before the runtime call. Play the scenes you want to cover, then copy the captured `.rgba` files to your computer.
 2. On Linux or WSL, build and run the standalone encoder. Its CMake project fetches a pinned Etc2Comp revision on first configure.

@@ -15,7 +15,7 @@
 namespace fs = std::filesystem;
 using namespace dcgxm;
 
-static bool encode(const fs::directory_entry &entry, const fs::path &dir) {
+static bool encode(const fs::directory_entry &entry, const fs::path &dir, bool consume) {
     const auto stem = entry.path().stem().string();
     unsigned long long key;
     unsigned sw, sh, w, h, mips, flags;
@@ -43,8 +43,9 @@ static bool encode(const fs::directory_entry &entry, const fs::path &dir) {
             alpha = true;
     }
     Etc::Image image(pixels.data(), w, h, Etc::RGBA);
+    const unsigned jobs = consume ? 1 : 4;
     image.Encode(alpha ? Etc::Image::Format::RGBA8 : Etc::Image::Format::RGB8,
-        Etc::RGBA, 10.0f, 4, 4);
+        Etc::RGBA, 10.0f, jobs, jobs);
     const std::unique_ptr<uint8_t[]> blocks(image.GetEncodingBits());
     const uint32_t bytes = image.GetEncodingBitsBytes();
     if (!blocks || bytes != (w / 4) * (h / 4) * (alpha ? 16u : 8u))
@@ -55,14 +56,17 @@ static bool encode(const fs::directory_entry &entry, const fs::path &dir) {
     const auto output = (dir / (stem + ".etc2")).string();
     if (!etc2_write_file(output, &header, sizeof header, blocks.get(), bytes))
         return false;
+    if (consume)
+        fs::remove(entry.path());
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     std::printf("encoded %s: %u bytes, format %#x, %.1f ms\n", stem.c_str(), bytes, header.format, ms);
     return true;
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) {
-        std::fprintf(stderr, "usage: dcrt-etc2-build <rgba-input-dir> <cache-output-dir>\n");
+    const bool consume = argc == 4 && std::string(argv[3]) == "--consume";
+    if (argc != 3 && !consume) {
+        std::fprintf(stderr, "usage: dcrt-etc2-build <rgba-input-dir> <cache-output-dir> [--consume]\n");
         return 2;
     }
     try {
@@ -71,7 +75,7 @@ int main(int argc, char **argv) {
         for (const auto &entry : fs::directory_iterator(argv[1])) {
             if (!entry.is_regular_file() || entry.path().extension() != ".rgba")
                 continue;
-            if (!encode(entry, argv[2])) {
+            if (!encode(entry, argv[2], consume)) {
                 std::fprintf(stderr, "could not encode %s\n", entry.path().string().c_str());
                 return 1;
             }

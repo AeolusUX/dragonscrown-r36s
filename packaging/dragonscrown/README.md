@@ -38,6 +38,8 @@ There is no touch screen, so touch controls are not available.
 
 ## Settings
 
+On your first session, play as usual. After you quit normally, the port may take a little longer to return to Ports while it prepares textures on the handheld. The next launch can use the textures prepared from that session.
+
 `settings.txt` in the port folder is made on the first launch.
 
 - `performance=1` (default): renders at a lower resolution for more speed.
