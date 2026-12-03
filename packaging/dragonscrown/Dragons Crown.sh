@@ -86,7 +86,12 @@ if [ "$prepare_cache" = 1 ] && [ "$game_status" = 0 ]; then
     if command -v timeout >/dev/null 2>&1; then
       encode=(timeout 120 "${encode[@]}")
     fi
-    if "${encode[@]}"; then
+    if (
+      "./$BINARY" --cache-progress &
+      notice_pid=$!
+      trap 'kill -KILL "$notice_pid" 2>/dev/null; wait "$notice_pid" 2>/dev/null' EXIT
+      "${encode[@]}"
+    ); then
       touch "$cache/.initial-build-v1"
     else
       echo "Texture preparation stopped. Completed entries can still be used."

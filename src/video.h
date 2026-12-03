@@ -60,6 +60,9 @@ void video_refresh_if_idle(unsigned ms);
 /* Shows a one-line message (ASCII) at the bottom of the screen for 3 s. */
 void video_toast(const char *msg);
 
+/* Show a centered notice in the standalone cache progress window. */
+int video_cache_notice(void);
+
 #ifdef __cplusplus
 }
 #endif

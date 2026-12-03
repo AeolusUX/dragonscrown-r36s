@@ -94,6 +94,7 @@ GL_FUNCS(X)
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_tried, g_active;
+static int g_status_only;
 static SDL_Window *g_window;
 static SDL_GLContext g_ctx;
 static SDL_GameController *g_pad;
@@ -883,7 +884,8 @@ static void draw_and_swap(GLuint tex, uint32_t width, uint32_t height)
     g_last_h = height;
     clock_gettime(CLOCK_MONOTONIC, &g_last_present);
     p_SDL_GL_SwapWindow(g_window);
-    pump();
+    if (!g_status_only)
+        pump();
 }
 
 void video_present(const void *base, uint32_t pitch, uint32_t width,
@@ -927,6 +929,31 @@ void video_present_texture(unsigned tex, uint32_t width, uint32_t height)
     draw_and_swap(tex, width, height);
     pthread_mutex_unlock(&g_lock);
     video_gl_release();
+}
+
+int video_cache_notice(void)
+{
+    enum { W = VIDEO_OVERLAY_W, H = VIDEO_OVERLAY_H, PX = 32 };
+    const char message[] = "Building texture cache...";
+    uint16_t text[sizeof(message) - 1];
+    if (!pvf_ui_text || video_init())
+        return -1;
+    for (size_t i = 0; i < sizeof(text) / sizeof(text[0]); i++)
+        text[i] = (unsigned char)message[i];
+    uint8_t *image = calloc((size_t)W * H, 4);
+    if (!image)
+        return -1;
+    const int count = sizeof(text) / sizeof(text[0]);
+    const int width = pvf_ui_text(NULL, W, H, 0, 0, PX, text, count, 0xFFFFFF);
+    if (width <= 0) {
+        free(image);
+        return -1;
+    }
+    pvf_ui_text(image, W, H, (W - width) / 2, (H + PX * 7 / 10) / 2, PX, text, count, 0xFFFFFF);
+    g_status_only = 1;
+    video_present(image, W, W, H, 0);
+    free(image);
+    return 0;
 }
 
 void video_set_hooks(VideoInputHook input, VideoOverlayHook overlay)

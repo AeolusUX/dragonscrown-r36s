@@ -22,6 +22,7 @@
 #include "hle.h"
 #include "loader.h"
 #include "vita_elf.h"
+#include "video.h"
 
 void dcrt_perf_summary(const char *why);
 
@@ -358,6 +359,13 @@ static void load_settings(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--cache-progress") == 0) {
+        if (video_cache_notice() != 0)
+            return 1;
+        fprintf(stderr, "[dcrt] Building texture cache...\n");
+        for (;;)
+            pause();
+    }
     install_fault_handlers();
     print_system_info();
     int run = 0;
