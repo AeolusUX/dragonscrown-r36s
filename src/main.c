@@ -23,6 +23,7 @@
 #include "loader.h"
 #include "vita_elf.h"
 #include "video.h"
+#include "gxm/gxm.h"
 
 void dcrt_perf_summary(const char *why);
 
@@ -363,6 +364,11 @@ int main(int argc, char **argv)
         if (video_cache_notice() != 0)
             return 1;
         fprintf(stderr, "[dcrt] Building texture cache...\n");
+        /* The launcher's cache pre-build reads this to halve the same
+         * textures the game will (it depends on the screen and settings). */
+        load_settings();
+        printf("tex-half %u\n", gxm_tex_half());
+        fflush(stdout);
         /* Keep presenting while the encoder runs so KMS can complete the
          * initial page flip and keep the notice visible. */
         for (;;) {

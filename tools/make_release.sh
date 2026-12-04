@@ -31,6 +31,7 @@ if [ -n "$encoder" ]; then
   file "$encoder" | grep -q 'ELF 32-bit LSB.*ARM' || { echo "not an armhf encoder: $encoder" >&2; exit 1; }
   cp "$encoder" "$tmp/dragonscrown/dcrt-etc2-build"
   cp "$encoder_license" "$tmp/dragonscrown/licenses/LICENSE.etc2comp.txt"
+  cp "$here/third_party/etcpak/LICENSE.txt" "$tmp/dragonscrown/licenses/LICENSE.etcpak.txt"
   chmod +x "$tmp/dragonscrown/dcrt-etc2-build"
 fi
 # Everything allowed in the package.

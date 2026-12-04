@@ -330,6 +330,7 @@ uint32_t kmsg_check(const char *where) {
     return n;
 }
 extern "C" void gxm_kmsg_check(const char *where) { kmsg_check(where); }
+extern "C" unsigned gxm_tex_half(void) { return dcgxm::half_threshold(); }
 extern "C" void dcrt_perf_summary(const char *why);
 // From main.c; absent in the desktop renderer test.
 extern "C" __attribute__((weak)) void dc_reinstall_fault_handlers(const char *when);

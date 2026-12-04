@@ -21,6 +21,10 @@ int gxm_present_surface(const void *base, uint32_t width, uint32_t height);
  * tests and DCRT_GXM_READBACK). Returns 1 when done. */
 int gxm_read_surface(const void *base);
 
+/* The side length from which single-level BC textures are decoded at half
+ * size on this screen (DCRT_TEX_HALF; 0 = never), for the cache pre-build. */
+unsigned gxm_tex_half(void);
+
 #ifdef __cplusplus
 }
 #endif

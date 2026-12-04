@@ -38,7 +38,7 @@ There is no touch screen, so touch controls are not available.
 
 ## Settings
 
-On your first session, play as usual. After you quit normally, the port may take a little longer to return to Ports while it prepares textures on the handheld. The next launch can use the textures prepared from that session.
+Before the first launch, the port builds a texture cache from your game files, which takes about a minute. After your first session it may also take a little longer to return to Ports while it prepares textures it saw during play.
 
 `settings.txt` in the port folder is made on the first launch.
 
