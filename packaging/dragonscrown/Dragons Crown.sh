@@ -61,6 +61,39 @@ if [ "${DCRT_ETC2_AUTO:-1}" != 0 ] && [ -f "$encoder" ] &&
    [ -z "${DCRT_ETC2_CACHE:-}" ] && [ -z "${DCRT_ETC2_CAPTURE:-}" ]; then
   $ESUDO chmod +x "$encoder" 2>/dev/null
   if [ -x "$encoder" ]; then
+    # Before the first launch, build the cache straight from the game's
+    # archive (about a minute on an RK3326). dcrt's cache notice reports
+    # which textures it halves on this screen, so the encoder stores the
+    # same sizes. Textures the game makes at run time are still captured
+    # during play and encoded after a clean exit.
+    if [ ! -f "$cache/.prebuild-v1" ] && mkdir -p "$cache"; then
+      echo "Building texture cache from the game files..."
+      if (
+        notice="$cache/.notice-out"
+        "./$BINARY" --cache-progress > "$notice" &
+        notice_pid=$!
+        trap 'kill -KILL "$notice_pid" 2>/dev/null; wait "$notice_pid" 2>/dev/null; rm -f "$notice"' EXIT
+        half=""
+        for _ in $(seq 100); do
+          half=$(sed -n 's/^tex-half //p' "$notice" 2>/dev/null)
+          [ -n "$half" ] && break
+          kill -0 "$notice_pid" 2>/dev/null || break
+          sleep 0.1
+        done
+        [ -n "$half" ] || exit 1
+        prebuild=("$encoder" --from-game gamedata "$cache" --half "$half")
+        if command -v timeout >/dev/null 2>&1; then
+          prebuild=(timeout 900 "${prebuild[@]}")
+        fi
+        "${prebuild[@]}" | grep -v '^progress '
+        exit "${PIPESTATUS[0]}"
+      ); then
+        touch "$cache/.prebuild-v1"
+      else
+        rm -f -- "$cache/"*.etc2.tmp.??????
+        echo "Texture cache build stopped. It continues on the next launch."
+      fi
+    fi
     if compgen -G "$cache/*.etc2" >/dev/null; then
       export DCRT_ETC2_CACHE="$cache"
     fi

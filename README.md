@@ -254,7 +254,7 @@ runtime (see `packaging/dragonscrown/README.md`).
 
 ### Automatic texture cache
 
-The packaged port prepares an initial ETC2 texture cache on the handheld. Start and play as usual. On the first session, dcrt stages a limited sample of textures it encounters. After you quit normally, the launcher finishes encoding before returning to Ports. The next launch can use those entries immediately. Textures outside that sample keep using the regular decoder. Set `DCRT_ETC2_AUTO=0` in the launcher environment to disable automatic preparation and use.
+The packaged port prepares an ETC2 texture cache on the handheld. Before the first launch, the launcher builds it from the game's archive with `dcrt-etc2-build --from-game` (using [etcpak](https://github.com/wolfpld/etcpak)), which takes about a minute on an RK3326. On the first session, dcrt also stages a limited sample of textures the game makes while running. After you quit normally, the launcher finishes encoding those before returning to Ports. The next launch can use those entries immediately. Textures outside that sample keep using the regular decoder. Set `DCRT_ETC2_AUTO=0` in the launcher environment to disable automatic preparation and use.
 
 The cache uses [the Odin Sphere runtime's file format and workflow](https://github.com/AeolusUX/odinsphere-r36s/blob/2b33e72/README.md#about-the-frame-rate). A missing file, invalid file, or rejected upload takes the usual texture path, including the existing background portrait decoder.
 
