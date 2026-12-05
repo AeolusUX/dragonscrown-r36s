@@ -281,6 +281,7 @@ void prof_mark(int slot, std::chrono::steady_clock::time_point &t) {
 GLint g_ubo_align = 256;
 uint32_t g_frame;
 uint32_t g_draws, g_scenes; // since the last stats line
+uint32_t g_white_draws; // plain-colour draws in textured batches (white_alias)
 uint32_t g_scene_draws; // draws in the current scene
 
 // DCRT_KMSG=1 (debugging): read new kernel log records and report Mali GPU
@@ -689,6 +690,7 @@ struct TextureEntry {
     uint32_t checked_frame = ~0u;
     uint32_t used_frame = 0; // last bind, for evicting old textures
     uint64_t sample_hash = 0; // textures over 64 KB, see texture_sample_hash
+    uint16_t unchanged = 0; // checks in a row that found the same contents
     bool ok = false;
     bool async_pending = false; // a background decode is under way
 };
@@ -941,7 +943,13 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
         upload = true;
     }
     glBindTexture(e.target, e.texture);
-    if (e.checked_frame != g_frame && (upload || g_rehash)) {
+    // A texture whose contents stayed the same for DCRT_TEX_STABLE checks
+    // (default 120, 0 off) is then checked on every 4th frame only, spread by
+    // address. Its first change after that can show up to 3 frames late.
+    static const uint32_t stable_after = std::getenv("DCRT_TEX_STABLE")
+        ? static_cast<uint32_t>(std::strtoul(std::getenv("DCRT_TEX_STABLE"), nullptr, 10)) : 120u;
+    const bool rest = stable_after && e.unchanged >= stable_after && ((g_frame + (address >> 7)) & 3) != 0;
+    if (e.checked_frame != g_frame && (upload || (g_rehash && !rest))) {
         e.checked_frame = g_frame;
         static const bool full_hash = env_flag("DCRT_TEX_FULLHASH");
         uint64_t h = e.hash;
@@ -962,6 +970,7 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
                 g_hash_full_bytes += e.size;
                 changed |= h != e.hash;
             }
+            e.unchanged = changed ? 0 : static_cast<uint16_t>(std::min<uint32_t>(e.unchanged + 1u, 0xFFFFu));
         }
         static const uint32_t async_min = std::getenv("DCRT_ASYNC_TEX_MIN")
             ? static_cast<uint32_t>(std::strtoul(std::getenv("DCRT_ASYNC_TEX_MIN"), nullptr, 10)) : 1024u;
@@ -1956,6 +1965,21 @@ std::unordered_map<uint64_t, uint32_t> g_brk_pairs; // (reason<<56 | vp<<28 | fp
 const bool g_multitex = !std::getenv("DCRT_MULTITEX") || env_flag("DCRT_MULTITEX");
 constexpr int MT_SLOTS = 8;
 constexpr int MT_ID_SHIFT = 10; // dc_id = draw | slot << 10
+// The slot of a draw that samples no texture: sampling gives white (1.0).
+constexpr int MT_WHITE = MT_SLOTS;
+
+// Fragment programs that equal another program's sampling white. The game
+// draws plain-colour sprites (frag_0ab9d049: colour, then the game's blend)
+// between its textured ones (frag_5593d454: texture times colour, then the
+// same blend); such a draw joins the textured batch with the white slot
+// instead of breaking it. DCRT_WHITE_ALIAS=0 turns it off.
+const bool g_white_alias = !std::getenv("DCRT_WHITE_ALIAS") || env_flag("DCRT_WHITE_ALIAS");
+bool white_alias(const FragmentProgram &plain, const FragmentProgram &textured) {
+    return g_white_alias && plain.program->binary_guid == 0x0ab9d049u &&
+        textured.program->binary_guid == 0x5593d454u && !plain.textures_used.any() &&
+        plain.has_blend == textured.has_blend &&
+        (!plain.has_blend || !std::memcmp(&plain.blend, &textured.blend, sizeof plain.blend));
+}
 
 // The units of the slots: the shader's own unit first, then spare ones.
 void multitex_units(int unit, int out[MT_SLOTS]) {
@@ -2062,8 +2086,11 @@ std::string multitex_rewrite(const std::string &src, int unit) {
             continue;
         helpers += std::string(g.ret) + " dc_" + g.fn + "(" + g.params + ")\n{\n    switch (dc_tex) {\n";
         for (int k = 0; k < MT_SLOTS; k++)
-            helpers += std::string("    ") + (k + 1 < MT_SLOTS ? "case " + std::to_string(k) + ":" : "default:") + " return "
-                + g.fn + "(" + name + "_" + std::to_string(k) + ", " + g.args + ");\n";
+            helpers += "    case " + std::to_string(k) + ": return " + g.fn + "(" + name + "_" + std::to_string(k) + ", "
+                + g.args + ");\n";
+        // MT_WHITE: a draw that samples no texture.
+        helpers += std::string("    default: return ") + (std::string(g.ret) == "vec4" ? "vec4(1.0)"
+            : std::string(g.fn) + "(" + name + "_0, " + g.args + ")") + ";\n";
         helpers += "    }\n}\n";
     }
     return head + helpers + out;
@@ -2077,6 +2104,7 @@ struct Batch {
     SceGxmTexture tex[MT_SLOTS] = {};
     std::vector<uint8_t> key;
     VertexProgram *vp = nullptr;
+    FragmentProgram *fp = nullptr;
     uint32_t vecs = 0;      // vec4s of vertex uniforms per draw
     uint32_t max_draws = 0; // fits the uniform array
     uint32_t draws = 0;
@@ -2146,7 +2174,10 @@ bool batchable(const VertexProgram &vp, SceGxmPrimitiveType prim) {
 }
 
 // Everything that must be equal for two draws to share a GL draw.
-void batch_key(const Context *ctx, const FragmentProgram &fp, SceGxmPrimitiveType prim, bool mt, std::vector<uint8_t> &key) {
+// as_fp / as_tex: the key of the draw drawn with that fragment program and a
+// texture of that format instead (see white_alias).
+void batch_key(const Context *ctx, const FragmentProgram &fp, SceGxmPrimitiveType prim, bool mt, std::vector<uint8_t> &key,
+    FragmentProgram *as_fp = nullptr, const SceGxmTexture *as_tex = nullptr) {
     key.clear();
     auto add = [&](const void *p, size_t n) {
         const uint8_t *b = static_cast<const uint8_t *>(p);
@@ -2155,7 +2186,8 @@ void batch_key(const Context *ctx, const FragmentProgram &fp, SceGxmPrimitiveTyp
     add(&ctx->target, sizeof ctx->target);
     g_key_seg[0] = key.size(); // BRK_TARGET
     add(&ctx->vertex_program, sizeof ctx->vertex_program);
-    add(&ctx->fragment_program, sizeof ctx->fragment_program);
+    FragmentProgram *const fragment_program = as_fp ? as_fp : ctx->fragment_program;
+    add(&fragment_program, sizeof fragment_program);
     g_key_seg[1] = key.size(); // BRK_FP
     add(&ctx->cull_mode, static_cast<size_t>(reinterpret_cast<const uint8_t *>(&ctx->in_scene)
         - reinterpret_cast<const uint8_t *>(&ctx->cull_mode)));
@@ -2169,7 +2201,8 @@ void batch_key(const Context *ctx, const FragmentProgram &fp, SceGxmPrimitiveTyp
     g_key_seg[4] = key.size(); // BRK_PRIM
     if (mt) {
         // Any texture of the same format (the shader depends on it).
-        const uint32_t f = static_cast<uint32_t>(gxm::get_format(ctx->textures[fp.single_unit])) | 0x80000000u;
+        const uint32_t f = static_cast<uint32_t>(gxm::get_format(as_tex ? *as_tex : ctx->textures[fp.single_unit]))
+            | 0x80000000u;
         add(&f, sizeof f);
     } else {
         for (int i = 0; i < SCE_GXM_MAX_TEXTURE_UNITS; i++)
@@ -2380,6 +2413,21 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
                 ProfTimer pt(PROF_BATCH);
                 batch_append(ctx, prim, index_format, indices, index_count, slot);
                 g_draws++;
+                return 0;
+            }
+        }
+        if (b.open && b.mt && b.vp == &vp && b.fp && b.draws < b.max_draws &&
+            b.vertices + index_count < (1u << 20) && white_alias(fp, *b.fp)) {
+            static std::vector<uint8_t> alias_key;
+            {
+                ProfTimer pk(PROF_KEY);
+                batch_key(ctx, *b.fp, prim, true, alias_key, b.fp, &b.tex[0]);
+            }
+            if (alias_key == b.key) {
+                ProfTimer pt(PROF_BATCH);
+                batch_append(ctx, prim, index_format, indices, index_count, MT_WHITE);
+                g_draws++;
+                g_white_draws++;
                 return 0;
             }
         }
@@ -2660,6 +2708,7 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
             b.ntex = 1;
         }
         b.vp = &vp;
+        b.fp = &fp;
         b.vecs = vp.batch_vecs;
         b.max_draws = vp.batch_max;
         batch_append(ctx, prim, index_format, indices, index_count);
@@ -3811,9 +3860,9 @@ static int hle_sceGxmDisplayQueueAddEntry(void *old_buffer, void *new_buffer, co
             const double frame_ms = secs * 1000.0 / 60.0;
             const double gl = (g_prof[PROF_DRAW] + g_prof[PROF_END_SCENE] + g_prof[PROF_PRESENT]) * f;
             if (g_batch_flushes)
-                GXM_LOG("frame %u batching: %.0f draws a frame merged into %.0f GL draws\n", g_frame,
-                    g_batched_draws / 60.0, g_batch_flushes / 60.0);
-            g_batched_draws = g_batch_flushes = 0;
+                GXM_LOG("frame %u batching: %.0f draws a frame merged into %.0f GL draws (%.0f plain-colour)\n",
+                    g_frame, g_batched_draws / 60.0, g_batch_flushes / 60.0, g_white_draws / 60.0);
+            g_batched_draws = g_batch_flushes = g_white_draws = 0;
             {
                 static uint32_t last_sum = 0;
                 const uint32_t sum = g_sc.loaded + g_sc.saved + g_sc.glsl_hits;
