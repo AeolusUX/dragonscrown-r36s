@@ -1143,6 +1143,11 @@ static void present_thread_start(void)
     const char *e = getenv("DCRT_PRESENT_THREAD");
     if ((e && e[0] == '0') || !g_gles3)
         return;
+    /* A GL forwarder (mugl, dcgl) runs GL in another process; keep one context. */
+    if (gl_forwarder()) {
+        fprintf(stderr, "[dcrt] video: no present thread (GL forwarder)\n");
+        return;
+    }
     const char *lib = getenv("SDL_VIDEO_EGL_DRIVER");
     void *egl = dlopen(lib ? lib : "libEGL.so.1", RTLD_NOW | RTLD_NOLOAD);
     if (!egl)
