@@ -38,12 +38,13 @@ jobs:
           export ZIG="$RUNNER_TEMP/zig/bin/python -m ziglang"
           cmake -S tools/etc2 -B build-etc2-armhf -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/armhf-glibc228.cmake" -DCMAKE_BUILD_TYPE=Release
           cmake --build build-etc2-armhf -j
+          sh tools/dcgl/build.sh build-dcgl
       - name: Package
         run: |
           short=$(git rev-parse --short=7 HEAD)
           echo "ZIP=dragonscrown-$short-prerelease.zip" >> "$GITHUB_ENV"
           echo "SHORT=$short" >> "$GITHUB_ENV"
-          sh tools/make_release.sh build-armhf/dcrt "dragonscrown-$short-prerelease.zip" build-glibc228/dcrt-glibc2.28 \
+          DCGL_DIR=build-dcgl sh tools/make_release.sh build-armhf/dcrt "dragonscrown-$short-prerelease.zip" build-glibc228/dcrt-glibc2.28 \
             build-etc2-armhf/dcrt-etc2-build build-etc2-armhf/_deps/etc2comp-src/LICENSE
           sha256sum "dragonscrown-$short-prerelease.zip" > "dragonscrown-$short-prerelease.zip.sha256"
       - name: Publish

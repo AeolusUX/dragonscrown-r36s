@@ -31,7 +31,7 @@ echo "=== Dragon's Crown port log, $(date '+%Y-%m-%d %H:%M:%S') ==="
 echo "device: ${DEVICE_NAME:-?}, CFW: ${CFW_NAME:-?} ${CFW_VERSION:-}, screen: ${DISPLAY_WIDTH:-?}x${DISPLAY_HEIGHT:-?}"
 
 # Use the glibc 2.28 build when the system glibc is older than 2.38 (dcrt only prints its usage line).
-$ESUDO chmod +x "$GAMEDIR/dcrt" "$GAMEDIR/dcrt-glibc2.28" 2>/dev/null
+$ESUDO chmod +x "$GAMEDIR/dcrt" "$GAMEDIR/dcrt-glibc2.28" "$GAMEDIR/dcgl/dcgl-server" 2>/dev/null
 BINARY=dcrt
 if ! "$GAMEDIR/dcrt" 2>&1 | grep -q '^usage:' && [ -x "$GAMEDIR/dcrt-glibc2.28" ]; then
   BINARY=dcrt-glibc2.28
@@ -44,6 +44,16 @@ export DCRT_SAVE="$GAMEDIR/save"
 # One mapped vertex buffer ring: faster on Mali.
 export DCRT_RING=unsync
 mkdir -p "$DCRT_SAVE"
+
+# muOS on PowerVR devices (A133P) has no 32-bit GPU driver, and its 32-bit
+# GL forwarder (mugl) offers only OpenGL ES 2.0. Draw through dcgl instead:
+# a 64-bit helper that runs dcrt's OpenGL ES 3.1 calls on the 64-bit driver.
+# DCRT_DCGL=1 forces it, DCRT_DCGL=0 turns it off.
+if [ -x "$GAMEDIR/dcgl/dcgl-server" ] && [ "${DCRT_DCGL:-auto}" != 0 ] &&
+   { [ "${DCRT_DCGL:-auto}" = 1 ] || grep -q mugl /usr/lib32/libGLESv2.so.2 2>/dev/null; }; then
+  export LD_LIBRARY_PATH="$GAMEDIR/dcgl${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" DCRT_GL_FORWARDER=1
+  echo "graphics: dcgl (64-bit GL helper)"
+fi
 
 if [ ! -f gamedata/eboot.bin ]; then
   pm_show_error "Copy your own decrypted Dragon's Crown (PCSE00019 or PCSH00050) files into ports/dragonscrown/gamedata, so that gamedata/eboot.bin exists, then launch the game again." --title "Game files missing" --type warning

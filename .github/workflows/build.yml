@@ -32,6 +32,7 @@ jobs:
           export ZIG="$RUNNER_TEMP/zig/bin/python -m ziglang"
           cmake -S tools/etc2 -B build-etc2-armhf -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/armhf-glibc228.cmake" -DCMAKE_BUILD_TYPE=Release
           cmake --build build-etc2-armhf -j
+          sh tools/dcgl/build.sh build-dcgl
       - name: Keep the binaries for device tests
         uses: actions/upload-artifact@v4
         with:
@@ -41,6 +42,8 @@ jobs:
             build-glibc228/dcrt-glibc2.28
             build-etc2-armhf/dcrt-etc2-build
             build-etc2-armhf/_deps/etc2comp-src/LICENSE
+            build-dcgl/dcgl-server
+            build-dcgl/libSDL2-2.0.so.0
           retention-days: 3
           if-no-files-found: error
       - name: Synthetic test under qemu-arm

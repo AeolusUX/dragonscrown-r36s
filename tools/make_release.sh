@@ -6,6 +6,7 @@
 # Usage: tools/make_release.sh <armhf dcrt> <out.zip> [dcrt-glibc2.28] [encoder encoder-license]
 # The optional third file is the glibc 2.28 build the launcher falls back to
 # when dcrt needs a newer glibc than the system has (tools/build_glibc228.sh).
+# DCGL_DIR, when set, is a tools/dcgl/build.sh output to ship in dcgl/.
 set -eu
 dcrt=$1
 out=$(realpath -m "$2")
@@ -34,8 +35,15 @@ if [ -n "$encoder" ]; then
   cp "$here/third_party/etcpak/LICENSE.txt" "$tmp/dragonscrown/licenses/LICENSE.etcpak.txt"
   chmod +x "$tmp/dragonscrown/dcrt-etc2-build"
 fi
+if [ -n "${DCGL_DIR:-}" ]; then
+  file "$DCGL_DIR/dcgl-server" | grep -q 'ELF 64-bit LSB.*aarch64' || { echo "not an aarch64 dcgl-server" >&2; exit 1; }
+  file "$DCGL_DIR/libSDL2-2.0.so.0" | grep -q 'ELF 32-bit LSB.*ARM' || { echo "not an armhf dcgl client" >&2; exit 1; }
+  mkdir -p "$tmp/dragonscrown/dcgl"
+  cp "$DCGL_DIR/dcgl-server" "$DCGL_DIR/libSDL2-2.0.so.0" "$tmp/dragonscrown/dcgl/"
+  chmod +x "$tmp/dragonscrown/dcgl/dcgl-server"
+fi
 # Everything allowed in the package.
-bad=$(cd "$tmp" && find . -type f | grep -v -E '^\./(Dragons Crown\.sh|dragonscrown/(dcrt|dcrt-glibc2\.28|dcrt-etc2-build|README\.md|port\.json|gameinfo\.xml|cover\.png|screenshot\.png|gamedata/README\.txt|licenses/LICENSE\.[a-z0-9-]+\.txt))$' || true)
+bad=$(cd "$tmp" && find . -type f | grep -v -E '^\./(Dragons Crown\.sh|dragonscrown/(dcrt|dcrt-glibc2\.28|dcrt-etc2-build|dcgl/dcgl-server|dcgl/libSDL2-2\.0\.so\.0|README\.md|port\.json|gameinfo\.xml|cover\.png|screenshot\.png|gamedata/README\.txt|licenses/LICENSE\.[a-z0-9-]+\.txt))$' || true)
 if [ -n "$bad" ]; then
   echo "refusing to package unexpected files:" >&2
   echo "$bad" >&2
