@@ -326,6 +326,12 @@ Zhuyin input (`tests/ime_test.c`): `ctest --test-dir build -R 'savemgr|ime'`.
 
 This port was developed with the help of Claude, Anthropic's AI assistant. I review the changes and test them on my own hardware. Bug reports are welcome, as for any other project.
 
+## Credits
+
+Development and on-device testing assisted by
+[sbc-handheld-development-skill](https://github.com/Producdevity/sbc-handheld-development-skill)
+by Producdevity.
+
 ## License
 
 GPL-3.0-or-later (see `LICENSE`). Until 2026-11-30 dcrt was
