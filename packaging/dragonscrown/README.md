@@ -2,7 +2,7 @@
 
 Thanks to Vanillaware and Atlus for the game. The runtime loads the PS Vita executable and runs it natively, with the Vita's system libraries reimplemented on SDL2 and OpenGL ES. Shader translation comes from [Vita3K](https://vita3k.org/), and ATRAC9 decoding from [LibAtrac9](https://github.com/Thealexbarney/LibAtrac9).
 
-You need your own decrypted copy of the PS Vita game: the USA version (PCSE00019), or, experimentally, the Asian version (PCSH00050). Copy its contents into `dragonscrown/gamedata`, so that `dragonscrown/gamedata/eboot.bin` exists.
+You need your own decrypted copy of the PS Vita game: the USA version (PCSE00019) or the Asian version (PCSH00050). Copy its contents into `dragonscrown/gamedata`, so that `dragonscrown/gamedata/eboot.bin` exists.
 
 Needs OpenGL ES 3.1. Saves go to `dragonscrown/save`.
 

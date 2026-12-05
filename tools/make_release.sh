@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds the pre-release zip: the runtime, launcher, licences and setup
+# Builds the release zip: the runtime, launcher, licences and setup
 # notes only. It never takes game files; it stops if anything outside the
 # allowlist ends up in the package.
 # Usage: tools/make_release.sh <armhf dcrt> <out.zip> [dcrt-glibc2.28] [encoder encoder-license]

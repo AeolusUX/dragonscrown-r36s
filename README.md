@@ -5,7 +5,7 @@
 # dcrt: Dragon's Crown Vita runtime for Linux handhelds
 
 A native runtime that loads the PS Vita version of Dragon's Crown
-(PCSE00019, USA; the Asian version PCSH00050 experimentally) on 32-bit ARM
+(PCSE00019, USA, or the Asian version PCSH00050) on 32-bit ARM
 Linux handhelds, and runs its original ARMv7 code directly. Vita system calls are replaced by our own
 implementations on SDL2 and OpenGL ES.
 
@@ -21,7 +21,7 @@ files; `.gitignore` blocks the usual file types.
 
 ## Installing the latest release
 
-This is an early test build. It runs the PS Vita version of Dragon's Crown
+This port runs the PS Vita version of Dragon's Crown
 on Linux handhelds, launched from the Ports menu with PortMaster's
 launcher scripts. It contains **no game files**: you
 need your own copy of the game.
@@ -29,12 +29,12 @@ need your own copy of the game.
 ### What you need
 
 - A handheld with **PortMaster** installed and a GPU with **OpenGL ES 3.1**.
-  Tested on dArkOS, dArkOS4Clone and Knulli; muOS support is experimental.
+  Tested on dArkOS, dArkOS4Clone, Knulli and muOS.
   Other firmwares (ROCKNIX, AmberELEC, ArkOS) should work but are untested.
   Older firmwares (glibc below 2.38, such as ArkOS) get a second runtime
   built for glibc 2.28, which the launcher picks on its own.
 - Your own **decrypted** PS Vita Dragon's Crown: the USA version
-  **PCSE00019**, or, experimentally, the Asian version **PCSH00050**
+  **PCSE00019**, or the Asian version **PCSH00050**
   (Traditional Chinese and Korean text). See *Preparing your game files*
   below. An encrypted copy, straight from the Vita's memory card, will not
   start.
@@ -186,9 +186,8 @@ Your `gamedata`, `save` and `settings.txt` are kept.
 
 ## Status
 
-Pre-release. The USA version is **playable**: town, menus and stages,
-with saves. Tested on dArkOS, dArkOS4Clone and Knulli; muOS and the Asian
-version (PCSH00050) are experimental.
+Version 1.0. The USA and Asian versions are **playable**: town, menus and
+stages, with saves. Tested on dArkOS, dArkOS4Clone, Knulli and muOS.
 
 - [x] Loader: maps `eboot.bin` and the game's modules, binds all 400 system
       imports to native code.
@@ -200,7 +199,7 @@ version (PCSH00050) are experimental.
 - [x] Input with the Vita's button layout, fonts (ScePvf on FreeType), an
       on-screen keyboard for naming save slots and messages, with Korean
       (Hangul) and Chinese (Zhuyin, Pinyin) layouts when a font has them.
-- [x] Asian version (PCSH00050), experimental: Chinese and Korean text,
+- [x] Asian version (PCSH00050): Chinese and Korean text,
       the game's own Asian font as a fallback, title menu renames.
 - [x] Firmwares with an older glibc (ArkOS, muOS) through a second runtime
       built for glibc 2.28.
@@ -249,7 +248,7 @@ cmake --build build-armhf
 Run on the device: `./dcrt --run eboot.bin` starts the game (the launcher
 script in `packaging/`, built on PortMaster's scripts, sets the paths); `./dcrt eboot.bin` only maps it
 and reports. `tools/make_release.sh <dcrt> <zip> [dcrt-glibc2.28]` builds
-the pre-release zip. `tools/build_glibc228.sh` builds the glibc 2.28
+the release zip. `tools/build_glibc228.sh` builds the glibc 2.28
 runtime (see `packaging/dragonscrown/README.md`).
 
 ### Automatic texture cache
@@ -310,8 +309,8 @@ Zhuyin input (`tests/ime_test.c`): `ctest --test-dir build -R 'savemgr|ime'`.
 2. Core HLE: kernel, threads, memory, file IO, Fios2, relocatable modules (done)
 3. Graphics: GXM on GLES, GXP shaders through Vita3K's recompiler (done)
 4. Audio (NGS with ATRAC9 voices), input, video, fonts (ScePvf) (done)
-5. Ports-menu package that uses PortMaster's launcher (done; public
-   pre-releases on the Releases page)
+5. Ports-menu package that uses PortMaster's launcher (done; releases
+   on the Releases page)
 6. Device tuning: gameplay speed, more firmwares (in progress)
 7. Multiplayer over ad hoc Wi-Fi (in progress)
 
