@@ -73,6 +73,8 @@ static int load_sdl(void)
     return 0;
 }
 
+#include "sdlserver.inc"
+
 static void *gl_proc(const char *name)
 {
     void *f = sdl_GL_GetProcAddress ? sdl_GL_GetProcAddress(name) : NULL;
@@ -220,13 +222,17 @@ static void make_window(const uint32_t *w)
 {
     struct { int32_t ok, w, h; char err[200]; } r;
     memset(&r, 0, sizeof(r));
+    pthread_mutex_lock(&g_sdl_mu);
     if (!g_sdl && load_sdl()) {
+        pthread_mutex_unlock(&g_sdl_mu);
         snprintf(r.err, sizeof(r.err), "64-bit SDL not found");
         reply(&r, sizeof(r));
         return;
     }
     sdl_SetHint("SDL_NO_SIGNAL_HANDLERS", "1");
-    if (sdl_Init(0x20)) { /* SDL_INIT_VIDEO */
+    int bad = sdl_Init(0x20); /* SDL_INIT_VIDEO */
+    pthread_mutex_unlock(&g_sdl_mu);
+    if (bad) {
         snprintf(r.err, sizeof(r.err), "SDL_Init: %s", sdl_GetError());
         reply(&r, sizeof(r));
         return;
@@ -514,6 +520,8 @@ int main(int argc, char **argv)
     unsetenv("SDL_VIDEO_GL_DRIVER");
     g_t0 = now();
     g_prof = getenv("DCGL_PROFILE") != NULL;
+    if (argc > 2)
+        sdl_thread_start(atoi(argv[2]));
     for (;;) {
         uint32_t h[2];
         rd(h, 8);

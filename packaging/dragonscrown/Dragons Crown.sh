@@ -30,10 +30,18 @@ cd "$GAMEDIR"
 echo "=== Dragon's Crown port log, $(date '+%Y-%m-%d %H:%M:%S') ==="
 echo "device: ${DEVICE_NAME:-?}, CFW: ${CFW_NAME:-?} ${CFW_VERSION:-}, screen: ${DISPLAY_WIDTH:-?}x${DISPLAY_HEIGHT:-?}"
 
-# Use the glibc 2.28 build when the system glibc is older than 2.38 (dcrt only prints its usage line).
-$ESUDO chmod +x "$GAMEDIR/dcrt" "$GAMEDIR/dcrt-glibc2.28" "$GAMEDIR/dcgl/dcgl-server" 2>/dev/null
+$ESUDO chmod +x "$GAMEDIR/dcrt" "$GAMEDIR/dcrt-glibc2.28" "$GAMEDIR/dcgl/dcgl-server"   "$GAMEDIR/lib32/ld-linux-armhf.so.3" 2>/dev/null
 BINARY=dcrt
-if ! "$GAMEDIR/dcrt" 2>&1 | grep -q '^usage:' && [ -x "$GAMEDIR/dcrt-glibc2.28" ]; then
+RUN=()
+if [ ! -e /lib/ld-linux-armhf.so.3 ] && [ -x "$GAMEDIR/lib32/ld-linux-armhf.so.3" ]; then
+  # No 32-bit system at all (Knulli on PowerVR devices such as the A133P):
+  # start dcrt through the loader and libraries in lib32, and let dcgl pass
+  # graphics, input and sound to the 64-bit side.
+  RUN=("$GAMEDIR/lib32/ld-linux-armhf.so.3" --library-path "$GAMEDIR/dcgl:$GAMEDIR/lib32")
+  export DCRT_GL_FORWARDER=1 DCGL_REMOTE_SDL=1
+  echo "graphics: dcgl (64-bit GL helper), 32-bit libraries from lib32"
+elif ! "$GAMEDIR/dcrt" 2>&1 | grep -q '^usage:' && [ -x "$GAMEDIR/dcrt-glibc2.28" ]; then
+  # Use the glibc 2.28 build when the system glibc is older than 2.38 (dcrt only prints its usage line).
   BINARY=dcrt-glibc2.28
 fi
 echo "binary: $BINARY"
@@ -49,7 +57,7 @@ mkdir -p "$DCRT_SAVE"
 # GL forwarder (mugl) offers only OpenGL ES 2.0. Draw through dcgl instead:
 # a 64-bit helper that runs dcrt's OpenGL ES 3.1 calls on the 64-bit driver.
 # DCRT_DCGL=1 forces it, DCRT_DCGL=0 turns it off.
-if [ -x "$GAMEDIR/dcgl/dcgl-server" ] && [ "${DCRT_DCGL:-auto}" != 0 ] &&
+if [ ${#RUN[@]} = 0 ] && [ -x "$GAMEDIR/dcgl/dcgl-server" ] && [ "${DCRT_DCGL:-auto}" != 0 ] &&
    { [ "${DCRT_DCGL:-auto}" = 1 ] || grep -q mugl /usr/lib32/libGLESv2.so.2 2>/dev/null; }; then
   export LD_LIBRARY_PATH="$GAMEDIR/dcgl${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" DCRT_GL_FORWARDER=1
   echo "graphics: dcgl (64-bit GL helper)"
@@ -80,7 +88,7 @@ if [ "${DCRT_ETC2_AUTO:-1}" != 0 ] && [ -f "$encoder" ] &&
       echo "Building texture cache from the game files..."
       if (
         notice="$cache/.notice-out"
-        "./$BINARY" --cache-progress > "$notice" &
+        "${RUN[@]}" "./$BINARY" --cache-progress > "$notice" &
         notice_pid=$!
         trap 'kill -KILL "$notice_pid" 2>/dev/null; wait "$notice_pid" 2>/dev/null; rm -f "$notice"' EXIT
         half=""
@@ -91,7 +99,7 @@ if [ "${DCRT_ETC2_AUTO:-1}" != 0 ] && [ -f "$encoder" ] &&
           sleep 0.1
         done
         [ -n "$half" ] || exit 1
-        prebuild=("$encoder" --from-game gamedata "$cache" --half "$half")
+        prebuild=("${RUN[@]}" "$encoder" --from-game gamedata "$cache" --half "$half")
         if command -v timeout >/dev/null 2>&1; then
           prebuild=(timeout 900 "${prebuild[@]}")
         fi
@@ -117,7 +125,7 @@ if [ "${DCRT_ETC2_AUTO:-1}" != 0 ] && [ -f "$encoder" ] &&
   fi
 fi
 
-./$BINARY --run gamedata/eboot.bin
+"${RUN[@]}" "./$BINARY" --run gamedata/eboot.bin
 game_status=$?
 echo "=== $BINARY exited with code $game_status ==="
 
@@ -125,12 +133,12 @@ if [ "$prepare_cache" = 1 ] && [ "$game_status" = 0 ]; then
   for texture in "$capture"/*.rgba; do
     [ -f "$texture" ] || break
     echo "Preparing textures for the next launch..."
-    encode=("$encoder" "$capture" "$cache" --consume)
+    encode=("${RUN[@]}" "$encoder" "$capture" "$cache" --consume)
     if command -v timeout >/dev/null 2>&1; then
       encode=(timeout 120 "${encode[@]}")
     fi
     if (
-      "./$BINARY" --cache-progress &
+      "${RUN[@]}" "./$BINARY" --cache-progress &
       notice_pid=$!
       trap 'kill -KILL "$notice_pid" 2>/dev/null; wait "$notice_pid" 2>/dev/null' EXIT
       "${encode[@]}"

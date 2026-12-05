@@ -2,7 +2,8 @@
  * dcgl client: a stand-in libSDL2-2.0.so.0 for 32-bit dcrt on firmware with
  * no 32-bit GPU driver (muOS on PowerVR devices). Window and GL calls go to
  * dcgl-server, a 64-bit process that owns the real window and an OpenGL ES
- * 3.x context; everything else is passed to the firmware's 32-bit SDL. */
+ * 3.x context. Everything else goes to the firmware's 32-bit SDL, or to the
+ * server too where there is none (see sdlremote.inc). */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -693,54 +694,11 @@ static void *real(const char *name)
     return f;
 }
 
-#define FWD(ret, name, params, args)                          \
-    EXPORT ret name params                                    \
-    {                                                         \
-        static ret(*fn) params;                               \
-        if (!fn)                                              \
-            fn = (ret(*) params)real(#name);                  \
-        return fn args;                                       \
-    }
-#define FWDV(name, params, args)                              \
-    EXPORT void name params                                   \
-    {                                                         \
-        static void(*fn) params;                              \
-        if (!fn)                                              \
-            fn = (void(*) params)real(#name);                 \
-        fn args;                                              \
-    }
-
-FWD(int, SDL_Init, (uint32_t f), (f))
-FWD(int, SDL_InitSubSystem, (uint32_t f), (f))
-FWDV(SDL_QuitSubSystem, (uint32_t f), (f))
-FWD(const char *, SDL_GetCurrentVideoDriver, (void), ())
-FWD(int, SDL_ShowCursor, (int t), (t))
-FWD(int, SDL_PollEvent, (void *e), (e))
-FWD(int, SDL_NumJoysticks, (void), ())
-FWD(int, SDL_IsGameController, (int i), (i))
-FWD(void *, SDL_GameControllerOpen, (int i), (i))
-FWD(uint8_t, SDL_GameControllerGetButton, (void *c, int b), (c, b))
-FWD(int16_t, SDL_GameControllerGetAxis, (void *c, int a), (c, a))
-FWD(int, SDL_GameControllerAddMappingsFromRW, (void *rw, int f), (rw, f))
-FWD(const char *, SDL_GameControllerName, (void *c), (c))
-FWD(char *, SDL_GameControllerMapping, (void *c), (c))
-FWDV(SDL_free, (void *p), (p))
-FWD(void *, SDL_RWFromFile, (const char *f, const char *m), (f, m))
-FWD(const uint8_t *, SDL_GetKeyboardState, (int *n), (n))
-FWD(void *, SDL_GameControllerGetJoystick, (void *c), (c))
-FWD(int, SDL_JoystickNumButtons, (void *j), (j))
-FWD(uint8_t, SDL_JoystickGetButton, (void *j, int b), (j, b))
-/* hle_audio.c dlopens libSDL2-2.0.so.0 too and gets this library. */
-FWD(uint32_t, SDL_OpenAudioDevice, (const char *d, int c, const void *want, void *have, int ch), (d, c, want, have, ch))
-FWDV(SDL_PauseAudioDevice, (uint32_t d, int p), (d, p))
-FWD(int, SDL_QueueAudio, (uint32_t d, const void *b, uint32_t n), (d, b, n))
-FWD(uint32_t, SDL_GetQueuedAudioSize, (uint32_t d), (d))
-FWDV(SDL_CloseAudioDevice, (uint32_t d), (d))
-FWD(const char *, SDL_GetCurrentAudioDriver, (void), ())
+#include "sdlremote.inc"
 
 EXPORT const char *SDL_GetError(void)
 {
-    if (g_err[0])
+    if (g_err[0] || sdl_remote())
         return g_err;
     static const char *(*fn)(void);
     if (!fn)
@@ -792,14 +750,25 @@ static int start_server(void)
     int sz = 4 << 20;
     setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &sz, sizeof(sz));
     setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &sz, sizeof(sz));
+    int ss[2] = {-1, -1};
+    if (sdl_remote() && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ss)) {
+        snprintf(g_err, sizeof(g_err), "dcgl: socketpair: %s", strerror(errno));
+        return -1;
+    }
     pid_t pid = fork();
     if (pid == 0) {
         dup2(sv[1], 3);
-        char *argv[] = {server, "3", NULL};
+        if (ss[1] >= 0)
+            dup2(ss[1], 4);
+        char *argv[] = {server, "3", ss[1] >= 0 ? "4" : NULL, NULL};
         execv(server, argv);
         _exit(127);
     }
     close(sv[1]);
+    if (ss[1] >= 0) {
+        close(ss[1]);
+        g_sfd = ss[0];
+    }
     if (pid < 0) {
         close(sv[0]);
         snprintf(g_err, sizeof(g_err), "dcgl: fork: %s", strerror(errno));

@@ -14,7 +14,7 @@ mkdir -p "$out/gen"
 python3 "$here/gen.py" "$out/gen"
 warn="-Wall -Wno-unused-function"
 $ZIG cc -target aarch64-linux-gnu.2.28 -O2 -s $warn -I"$out/gen" -I"$here" \
-  -o "$out/dcgl-server" "$here/server.c" -ldl
+  -o "$out/dcgl-server" "$here/server.c" -ldl -lpthread
 $ZIG cc -target arm-linux-gnueabihf.2.28 -mcpu=cortex_a7 -O2 -s $warn -fPIC -shared -fvisibility=hidden \
   -I"$out/gen" -I"$here" -Wl,-soname,libdcglshim.so \
   -o "$out/libSDL2-2.0.so.0" "$here/client.c" -ldl -lpthread

@@ -46,3 +46,41 @@ enum {
 };
 
 enum { GEN_BUFFERS, GEN_TEXTURES, GEN_FRAMEBUFFERS, GEN_RENDERBUFFERS };
+
+/* Second socket, for the SDL calls that are not window or GL ones (input,
+ * sound), used where the firmware has no 32-bit SDL at all (Knulli on
+ * PowerVR devices). A message is [u32 op][u32 payload bytes][payload];
+ * calls marked "reply" get [u32 bytes][data] back. The 64-bit server runs
+ * them on a thread of its own, so sound never waits behind a frame. */
+enum {
+    SOP_INIT = 1,         /* u32 flags (video excluded); reply i32, then error text */
+    SOP_QUIT_SUB,         /* u32 flags */
+    SOP_POLL,             /* reply: u32 n, n SDL_Events (56 bytes each), u8 keys[512],
+                             u32 npads, npads DcglPad */
+    SOP_NUM_JOYSTICKS,    /* reply i32 */
+    SOP_IS_GC,            /* i32 index; reply i32 */
+    SOP_GC_OPEN,          /* i32 index; reply i32 pad id, -1 when it fails */
+    SOP_GC_NAME,          /* i32 pad id; reply text */
+    SOP_GC_MAPPING,       /* i32 pad id; reply text */
+    SOP_JOY_NUM_BUTTONS,  /* i32 pad id; reply i32 */
+    SOP_ADD_MAPPINGS,     /* mapping file contents; reply i32 */
+    SOP_AUDIO_OPEN,       /* i32 freq, u32 format, u32 channels, u32 samples, i32 allowed changes;
+                             reply u32 device, i32 freq, u32 format, u32 channels, u32 silence,
+                             u32 samples, u32 size */
+    SOP_AUDIO_PAUSE,      /* u32 device, i32 pause */
+    SOP_AUDIO_QUEUE,      /* u32 device, sample data */
+    SOP_AUDIO_QUEUED,     /* u32 device; reply u32 bytes queued */
+    SOP_AUDIO_CLOSE,      /* u32 device */
+    SOP_VIDEO_DRIVER,     /* reply text */
+    SOP_AUDIO_DRIVER,     /* reply text */
+};
+
+#define DCGL_MAX_PADS 8
+#define DCGL_POLL_EVENTS 32
+#define DCGL_EVENT_BYTES 56
+typedef struct {
+    uint32_t id;
+    uint32_t buttons;  /* bit n: SDL_GameControllerGetButton(n) */
+    int16_t axes[6];   /* SDL_GameControllerGetAxis(0..5) */
+    uint32_t joy[2];   /* bit n: SDL_JoystickGetButton(n), n < 64 */
+} DcglPad;
