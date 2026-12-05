@@ -251,7 +251,7 @@ static const char *egl_diagnose(void)
  * through "mugl", a 32-bit SDL/EGL front that starts a 64-bit GL server. The
  * server inherits our environment, so pointing SDL_VIDEO_EGL_DRIVER at
  * /usr/lib32 makes the 64-bit server fail ("Could not load EGL library").
- * Detect it by a mapped library path or the SDL library's own text. */
+ * Detect it by a mapped library path or the libraries' own text. */
 static int file_has(const char *path, const char *needle)
 {
     FILE *f = fopen(path, "rb");
@@ -293,8 +293,10 @@ static int gl_forwarder(void)
     Dl_info di;
     if (!hit && dladdr((void *)p_SDL_Init, &di) && di.dli_fname)
         hit = file_has(di.dli_fname, "mugl");
+    /* The muOS EGL stub has no marker; the forwarder client is libGLESv2. */
     if (!hit)
-        hit = file_has("/usr/lib32/libEGL.so.1", "mugl");
+        hit = file_has("/usr/lib32/libEGL.so.1", "mugl") ||
+              file_has("/usr/lib32/libGLESv2.so.2", "mugl");
     return hit;
 }
 
