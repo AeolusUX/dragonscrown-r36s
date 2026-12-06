@@ -282,6 +282,12 @@ void prof_mark(int slot, std::chrono::steady_clock::time_point &t) {
 GLint g_ubo_align = 256;
 uint32_t g_frame;
 uint32_t g_probe_until; // see dcrt_gpuprobe below
+// What to do before copying a surface into its view in the middle of a
+// scene: 0 nothing, 1 glFlush, 2 glFinish. On the Mali-G52 the scene that
+// makes such a copy faults (DATA_INVALID_FAULT) every frame, leaving parts
+// of the picture undrawn. DCRT_VIEW_SYNC=N at start; a dcrt_viewsync file
+// holding N changes it while the game runs (checked every 30 frames).
+int g_view_sync = std::getenv("DCRT_VIEW_SYNC") ? std::atoi(std::getenv("DCRT_VIEW_SYNC")) : 0;
 static bool probing() { return g_frame < g_probe_until; }
 
 // Render pass splitting. On the Mali-G52 a long render pass (many draws
@@ -364,6 +370,19 @@ void live_list_report() {
     g_list_frame = ~0u;
 }
 
+void view_sync_file() {
+    FILE *f = std::fopen("dcrt_viewsync", "r");
+    if (!f)
+        return;
+    int v = 0;
+    if (std::fscanf(f, "%d", &v) != 1)
+        v = 0;
+    std::fclose(f);
+    if (v != g_view_sync) {
+        g_view_sync = v;
+        std::fprintf(stderr, "[dcrt] gxm: surface view copies sync mode %d (frame %u)\n", v, g_frame);
+    }
+}
 void pass_split_file() {
     FILE *f = std::fopen("dcrt_passsplit", "r");
     if (!f)
@@ -1019,6 +1038,10 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
             static const bool copy_always = env_flag("DCRT_SURFACE_VIEW_ALWAYS");
             if (copy_always || v.writes != s.writes) {
                 v.writes = s.writes;
+                if (g_view_sync == 1)
+                    glFlush();
+                else if (g_view_sync >= 2)
+                    glFinish();
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, s.fbo);
                 glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, static_cast<GLsizei>(std::min(vw, s.gl_width)),
                     static_cast<GLsizei>(std::min(vh, s.gl_height)));
@@ -4098,6 +4121,7 @@ int gxm_present_surface(const void *base, uint32_t width, uint32_t height) {
     if (g_frame % 30 == 0) {
         pass_split_file();
         live_skip_file();
+        view_sync_file();
         if (access("dcrt_listdraws", F_OK) == 0) {
             unlink("dcrt_listdraws");
             g_list_frame = g_frame + 1;
