@@ -282,6 +282,52 @@ GLint g_ubo_align = 256;
 uint32_t g_frame;
 uint32_t g_probe_until; // see dcrt_gpuprobe below
 static bool probing() { return g_frame < g_probe_until; }
+
+// Render pass splitting. On the Mali-G52 a long render pass (many draws
+// into one surface without a flush) can make the fragment job fail with
+// DATA_INVALID_FAULT every frame: parts of the picture are then not drawn
+// and keep older content ("stuck textures"). Ending the pass after every
+// draw makes the faults go away, so the pass is ended once it has drawn
+// g_pass_split triangles (0: never). DCRT_PASS_SPLIT=N sets it at start; a
+// file named dcrt_passsplit in the working directory holding "N" (or
+// "N finish" to wait for the GPU instead of only flushing) changes it while
+// the game runs (checked every 30 frames).
+uint32_t g_pass_split = std::getenv("DCRT_PASS_SPLIT")
+    ? static_cast<uint32_t>(std::strtoul(std::getenv("DCRT_PASS_SPLIT"), nullptr, 10)) : 0u;
+bool g_pass_split_finish;
+uint32_t g_pass_draws, g_pass_tris;             // in the current pass
+uint32_t g_pass_max_draws, g_pass_max_tris, g_pass_splits; // since the last perf line
+void pass_count(uint32_t tris) {
+    g_pass_draws++;
+    g_pass_tris += tris;
+    g_pass_max_draws = std::max(g_pass_max_draws, g_pass_draws);
+    g_pass_max_tris = std::max(g_pass_max_tris, g_pass_tris);
+    if (g_pass_split && g_pass_tris >= g_pass_split) {
+        if (g_pass_split_finish)
+            glFinish();
+        else
+            glFlush();
+        g_pass_splits++;
+        g_pass_draws = g_pass_tris = 0;
+    }
+}
+void pass_split_file() {
+    FILE *f = std::fopen("dcrt_passsplit", "r");
+    if (!f)
+        return;
+    char buf[64] = {};
+    const size_t n = std::fread(buf, 1, sizeof buf - 1, f);
+    std::fclose(f);
+    buf[n] = 0;
+    const uint32_t v = static_cast<uint32_t>(std::strtoul(buf, nullptr, 10));
+    const bool fin = std::strstr(buf, "finish") != nullptr;
+    if (v != g_pass_split || fin != g_pass_split_finish) {
+        g_pass_split = v;
+        g_pass_split_finish = fin;
+        std::fprintf(stderr, "[dcrt] gxm: render pass split at %u triangles%s (frame %u)\n", v,
+            fin ? ", finish" : "", g_frame);
+    }
+}
 uint32_t g_draws, g_scenes; // since the last stats line
 uint32_t g_white_draws; // plain-colour draws in textured batches (white_alias)
 uint32_t g_scene_draws; // draws in the current scene
@@ -2356,6 +2402,7 @@ void batch_flush() {
             glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(b.indices.size()), GL_UNSIGNED_INT,
                 reinterpret_cast<const void *>(i_at));
         prof_mark(PROF_F_DRAW, tm);
+        pass_count(static_cast<uint32_t>(b.indices.size() / 3));
         if (probing()) {
             glFinish();
             char where[256];
@@ -2948,6 +2995,7 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
             glDrawElements(mode, static_cast<GLsizei>(count), index_size == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT,
                 reinterpret_cast<const void *>(index_at));
         prof_mark(PROF_U_DRAW, tm);
+        pass_count(count / 3 ? count / 3 : 1);
     }
 
     if (rect_probe) {
@@ -3487,6 +3535,7 @@ static int hle_sceGxmBeginScene(Context *ctx, uint32_t flags, const RenderTarget
     glBindFramebuffer(GL_FRAMEBUFFER, ctx->target->fbo);
     ctx->target->writes++;
     g_scene_draws = 0;
+    g_pass_draws = g_pass_tris = 0;
     // DCRT_CLEAR_COLOR=1 (debugging): start every scene from a cleared
     // colour buffer instead of loading the surface.
     static const bool clear_color = env_flag("DCRT_CLEAR_COLOR");
@@ -3761,6 +3810,9 @@ void frame(uint64_t prep, uint64_t present) {
             " %zu textures (%.0f MB), %u evicted, %zu surfaces\n",
             ++m_idx, 1000.0 / avg, m_minwin, m_max, std::max(0.0, avg - prep_ms - pres_ms), prep_ms, pres_ms,
             rss_kb / 1024, avail_kb / 1024, g_textures.size(), tex_mb(), g_tex_evicted, g_surfaces.size());
+        std::fprintf(stderr, "[dcrt] perf passes %u: longest %u GL draws, %u triangles; %u splits (split at %u)\n",
+            m_idx, g_pass_max_draws, g_pass_max_tris, g_pass_splits, g_pass_split);
+        g_pass_max_draws = g_pass_max_tris = g_pass_splits = 0;
         // Where the memory goes, to find growth that isn't textures:
         // anonymous (heap, game memory) vs file/shared mappings (GPU driver),
         // the C heap, and the renderer's own pools and caches.
@@ -3977,6 +4029,8 @@ int gxm_present_surface(const void *base, uint32_t width, uint32_t height) {
     // A file named dcrt_shot in the working directory asks for the next
     // frame (checked every 30 frames); it is removed once written.
     bool shot = false;
+    if (g_frame % 30 == 0)
+        pass_split_file();
     if (g_frame % 30 == 0 && access("dcrt_gpuprobe", F_OK) == 0) {
         unlink("dcrt_gpuprobe");
         g_probe_until = g_frame + 4;
