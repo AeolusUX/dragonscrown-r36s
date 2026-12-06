@@ -295,7 +295,9 @@ static bool probing() { return g_frame < g_probe_until; }
 // batch them, 2 no multi-texture version, 4 their uniforms in a buffer of
 // their own padded to 256 bytes, 8 copy the uniforms with constant indices
 // instead of a loop, 16 bind a zero-filled buffer instead (wrong picture,
-// tells whether reading it faults). DCRT_FP_UBO=N at start, a dcrt_fpubo
+// tells whether reading it faults), 32 a plain textured shader instead,
+// 64 a white texture instead, 128 their framebuffer reads done with GL
+// blending instead. DCRT_FP_UBO=N at start, a dcrt_fpubo
 // file holding N while the game runs.
 int g_fp_ubo = std::getenv("DCRT_FP_UBO") ? std::atoi(std::getenv("DCRT_FP_UBO")) : 0;
 
@@ -1604,6 +1606,9 @@ GLuint fragment_shader(FragmentProgram &fp, const Context &ctx, bool multi = fal
     const bool unroll = (g_fp_ubo & 8) && fp.uniforms.total;
     if (unroll)
         key ^= 0x756e726f6c6cull;
+    const bool emu_blend = g_fb_blend || ((g_fp_ubo & 128) && fp.uniforms.total);
+    if (emu_blend && !g_fb_blend)
+        key ^= 0x656d75626cull;
     auto it = fp.shaders.find(key);
     if (it != fp.shaders.end())
         return it->second;
@@ -1640,7 +1645,7 @@ GLuint fragment_shader(FragmentProgram &fp, const Context &ctx, bool multi = fal
     }
     if (!src.empty() && g_fb_fetch_arm)
         src = ext_fetch_to_arm(src, fp.program->binary_guid);
-    if (!src.empty() && g_fb_blend) {
+    if (!src.empty() && emu_blend) {
         int rewritten;
         src = ext_fetch_to_blend(src, fp.program->binary_guid, rewritten);
         if (rewritten)
@@ -2580,7 +2585,7 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
         fp.single_unit = n == 1 ? u : -1;
     }
     bool mt = batch_ok && g_multitex && fp.single_unit >= 0 && !fp.mt_failed
-        && !((g_fp_ubo & 2) && fp.uniforms.total);
+        && !((g_fp_ubo & (2 | 32 | 64)) && fp.uniforms.total);
     if (mt && !vertex_shader_batched(vp))
         mt = false;
     if (mt && !fragment_shader(fp, *ctx, true))
@@ -2679,6 +2684,17 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
     // FS 1 samples unit 0 times the colour; FS 2 outputs the colour only.
     static const int simple_fs = std::getenv("DCRT_SIMPLE_FS") ? std::atoi(std::getenv("DCRT_SIMPLE_FS")) : 0;
     static const bool simple_vs = env_flag("DCRT_SIMPLE_VS");
+    if ((g_fp_ubo & 32) && fp.uniforms.total && fp.textures_used.any()) {
+        static GLuint plain;
+        if (!plain)
+            plain = compile(GL_FRAGMENT_SHADER,
+                "#version 310 es\nprecision highp float;\nlayout(binding = 0) uniform highp sampler2D t;\n"
+                "layout(location = 1) in vec4 v_Color0;\nlayout(location = 4) in vec4 v_TexCoord0;\n"
+                "layout(location = 0) out vec4 o;\nvoid main() { o = texture(t, v_TexCoord0.xy) * v_Color0; }\n",
+                "plain fragment");
+        if (plain)
+            fs = plain;
+    }
     if (fp.textures_used.any() && (simple_fs || simple_vs)) {
         static GLuint sfs[3], svs;
         if (simple_fs >= 1 && simple_fs <= 2) {
@@ -2882,15 +2898,16 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
         c_glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         c_glDisable(GL_BLEND);
     }
-    if (fp.fetch_blend) {
+    const int fetch_blend = g_fb_blend || ((g_fp_ubo & 128) && fp.uniforms.total) ? fp.fetch_blend : 0;
+    if (fetch_blend) {
         c_glEnable(GL_BLEND);
-        if (fp.fetch_blend == 4)
+        if (fetch_blend == 4)
             c_glBlendEquationSeparate(GL_FUNC_REVERSE_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT);
         else
             c_glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-        if (fp.fetch_blend == 2)
+        if (fetch_blend == 2)
             c_glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        else if (fp.fetch_blend == 3 || fp.fetch_blend == 4)
+        else if (fetch_blend == 3 || fetch_blend == 4)
             c_glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         else
             c_glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -2905,6 +2922,23 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
         for (int i = 0; i < SCE_GXM_MAX_TEXTURE_UNITS; i++) {
             if (fp.textures_used[i])
                 bind_texture(static_cast<GLuint>(i), ctx->textures[i], target);
+        }
+        if ((g_fp_ubo & 64) && fp.uniforms.total) {
+            static GLuint white;
+            if (!white) {
+                const uint32_t px = 0xFFFFFFFFu;
+                glGenTextures(1, &white);
+                glBindTexture(GL_TEXTURE_2D, white);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &px);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+            }
+            for (int i = 0; i < SCE_GXM_MAX_TEXTURE_UNITS; i++)
+                if (fp.textures_used[i]) {
+                    glActiveTexture(GL_TEXTURE0 + i);
+                    glBindTexture(GL_TEXTURE_2D, white);
+                }
         }
     }
 
