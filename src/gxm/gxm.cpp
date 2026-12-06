@@ -690,6 +690,7 @@ struct TextureEntry {
     uint32_t checked_frame = ~0u;
     uint32_t used_frame = 0; // last bind, for evicting old textures
     uint64_t sample_hash = 0; // textures over 64 KB, see texture_sample_hash
+    uint32_t full_frame = 0; // last full hash of a sampled texture
     uint16_t unchanged = 0; // checks in a row that found the same contents
     bool ok = false;
     bool async_pending = false; // a background decode is under way
@@ -944,11 +945,14 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
     }
     glBindTexture(e.target, e.texture);
     // A texture whose contents stayed the same for DCRT_TEX_STABLE checks
-    // (default 120, 0 off) is then checked on every 4th frame only, spread by
-    // address. Its first change after that can show up to 3 frames late.
+    // (default 120, 0 off) is then checked again only once 4 frames have
+    // passed since its last check. Its first change after that can show up to
+    // 3 frames late. (Counting from the last check, not from a fixed frame
+    // phase: a texture the game binds only on every other frame could miss
+    // the phase forever and keep a stale picture on screen.)
     static const uint32_t stable_after = std::getenv("DCRT_TEX_STABLE")
         ? static_cast<uint32_t>(std::strtoul(std::getenv("DCRT_TEX_STABLE"), nullptr, 10)) : 120u;
-    const bool rest = stable_after && e.unchanged >= stable_after && ((g_frame + (address >> 7)) & 3) != 0;
+    const bool rest = stable_after && e.unchanged >= stable_after && g_frame - e.checked_frame < 4;
     if (e.checked_frame != g_frame && (upload || (g_rehash && !rest))) {
         e.checked_frame = g_frame;
         static const bool full_hash = env_flag("DCRT_TEX_FULLHASH");
@@ -965,7 +969,10 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
                 changed |= sh != e.sample_hash;
                 e.sample_hash = sh;
             }
-            if (!big || changed || ((g_frame + (address >> 7)) & 31) == 0) {
+            // A full hash at least every 32 frames catches changes the
+            // samples miss (again counted from the last one, not a phase).
+            if (!big || changed || g_frame - e.full_frame >= 32) {
+                e.full_frame = g_frame;
                 h = hash_memory(data, e.size);
                 g_hash_full_bytes += e.size;
                 changed |= h != e.hash;
