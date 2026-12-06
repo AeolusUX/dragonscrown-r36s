@@ -298,7 +298,10 @@ static bool probing() { return g_frame < g_probe_until; }
 // tells whether reading it faults), 32 a plain textured shader instead,
 // 64 a white texture instead, 128 their framebuffer reads done with GL
 // blending instead, 256 log their textures and texture changes, 512 a
-// changed texture gets a new GL texture (for all draws). DCRT_FP_UBO=N at start, a dcrt_fpubo
+// changed texture gets a new GL texture (for all draws), 1024 no ETC2
+// cache (all textures are uploaded again), 2048 nearest filtering for them,
+// 4096 their texture coordinates clamped to 0-1 in the shader, 8192 a
+// 512x512 white RGBA8 texture instead. DCRT_FP_UBO=N at start, a dcrt_fpubo
 // file holding N while the game runs.
 int g_fp_ubo = std::getenv("DCRT_FP_UBO") ? std::atoi(std::getenv("DCRT_FP_UBO")) : 0;
 
@@ -395,6 +398,7 @@ void view_sync_file() {
         std::fprintf(stderr, "[dcrt] gxm: surface view copies sync mode %d (frame %u)\n", v, g_frame);
     }
 }
+bool g_tex_purge;
 void fp_ubo_file() {
     FILE *f = std::fopen("dcrt_fpubo", "r");
     int v = 0;
@@ -404,6 +408,8 @@ void fp_ubo_file() {
         std::fclose(f);
     }
     if (v != g_fp_ubo) {
+        if ((v ^ g_fp_ubo) & 1024)
+            g_tex_purge = true;
         g_fp_ubo = v;
         std::fprintf(stderr, "[dcrt] gxm: fragment uniform experiment %d (frame %u)\n", v, g_frame);
     }
@@ -913,6 +919,24 @@ uint32_t g_tex_evicted;
 void texture_evict() {
     static const uint32_t age = std::getenv("DCRT_TEX_EVICT")
         ? static_cast<uint32_t>(std::strtoul(std::getenv("DCRT_TEX_EVICT"), nullptr, 10)) : 1800u;
+    if (g_tex_purge) {
+        g_tex_purge = false;
+        size_t n = 0;
+        for (auto it = g_textures.begin(); it != g_textures.end();) {
+            if (!it->second.async_pending) {
+                if (it->second.texture) {
+                    forget_texture_params(it->second.texture);
+                    glDeleteTextures(1, &it->second.texture);
+                }
+                it = g_textures.erase(it);
+                n++;
+            } else {
+                ++it;
+            }
+        }
+        std::fprintf(stderr, "[dcrt] gxm: %zu textures dropped, uploaded again on next use\n", n);
+        return;
+    }
     if (!age || g_frame % 120 != 0 || g_frame < age)
         return;
     for (auto it = g_textures.begin(); it != g_textures.end();) {
@@ -1162,7 +1186,7 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
         }
         if (changed) {
             ProfTimer pt(PROF_TEX_UPLOAD);
-            cached = dcgxm::try_etc2_texture(t, h);
+            cached = !(g_fp_ubo & 1024) && dcgxm::try_etc2_texture(t, h);
         }
         if (cached) {
             e.hash = h;
@@ -1626,6 +1650,9 @@ GLuint fragment_shader(FragmentProgram &fp, const Context &ctx, bool multi = fal
     const bool unroll = (g_fp_ubo & 8) && fp.uniforms.total;
     if (unroll)
         key ^= 0x756e726f6c6cull;
+    const bool clamp_uv = (g_fp_ubo & 4096) && fp.uniforms.total;
+    if (clamp_uv)
+        key ^= 0x636c616d70ull;
     const bool emu_blend = g_fb_blend || ((g_fp_ubo & 128) && fp.uniforms.total);
     if (emu_blend && !g_fb_blend)
         key ^= 0x656d75626cull;
@@ -1650,6 +1677,11 @@ GLuint fragment_shader(FragmentProgram &fp, const Context &ctx, bool multi = fal
     static const bool keep_face_discard = env_flag("DCRT_FS_FACE_DISCARD");
     if (!src.empty() && !keep_face_discard)
         src = std::regex_replace(src, std::regex(R"(void frag_init\(\)\s*\{[\s\S]*?\n\})"), "void frag_init()\n{\n}");
+    if (!src.empty() && clamp_uv) {
+        src = std::regex_replace(src, std::regex(R"(\(fragTex_(\w+), v_TexCoord(\d)\.xy\))"),
+            "(fragTex_$1, clamp(v_TexCoord$2.xy, vec2(0.0), vec2(1.0)))");
+        GXM_LOG("frag_%08x: texture coordinates clamped\n", fp.program->binary_guid);
+    }
     if (!src.empty() && unroll) {
         static const std::regex loop(
             R"(int i = 0;\s*while \(i < (\d+)\)\s*\{\s*sa\[i \+ (\d+)\] = fragmentData\.buffer0\[i\];\s*i\+\+;\s*\})");
@@ -2605,7 +2637,7 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
         fp.single_unit = n == 1 ? u : -1;
     }
     bool mt = batch_ok && g_multitex && fp.single_unit >= 0 && !fp.mt_failed
-        && !((g_fp_ubo & (2 | 32 | 64)) && fp.uniforms.total);
+        && !((g_fp_ubo & (2 | 32 | 64 | 2048 | 4096 | 8192)) && fp.uniforms.total);
     if (mt && !vertex_shader_batched(vp))
         mt = false;
     if (mt && !fragment_shader(fp, *ctx, true))
@@ -2987,6 +3019,36 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
                     surf ? " (surface)" : "", w[0], w[1], w[2], w[3], name, base, maxl, immut, minf, magf, ws, wt,
                     glGetError(), levels.c_str());
             }
+        }
+        if ((g_fp_ubo & 2048) && fp.uniforms.total) {
+            for (int i = 0; i < SCE_GXM_MAX_TEXTURE_UNITS; i++)
+                if (fp.textures_used[i]) {
+                    glActiveTexture(GL_TEXTURE0 + i);
+                    GLint name = 0;
+                    glGetIntegerv(GL_TEXTURE_BINDING_2D, &name);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                    forget_texture_params(static_cast<GLuint>(name));
+                }
+        }
+        if ((g_fp_ubo & 8192) && fp.uniforms.total) {
+            static GLuint big;
+            if (!big) {
+                std::vector<uint32_t> px(512 * 512, 0xFFFFFFFFu);
+                glGenTextures(1, &big);
+                glBindTexture(GL_TEXTURE_2D, big);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+            }
+            for (int i = 0; i < SCE_GXM_MAX_TEXTURE_UNITS; i++)
+                if (fp.textures_used[i]) {
+                    glActiveTexture(GL_TEXTURE0 + i);
+                    glBindTexture(GL_TEXTURE_2D, big);
+                }
         }
         if ((g_fp_ubo & 64) && fp.uniforms.total) {
             static GLuint white;
