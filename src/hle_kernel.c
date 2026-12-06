@@ -391,6 +391,12 @@ static void *thread_trampoline(void *arg)
 {
     KObj *o = arg;
     t_self = (SceUID)(UID_BASE + 2 * (int)(o - g_obj));
+    /* The game's thread name (first 15 characters), so a crash report can
+     * say which game thread faulted. */
+    char tname[16];
+    snprintf(tname, sizeof(tname), "%s", o->name);
+    if (tname[0])
+        pthread_setname_np(pthread_self(), tname);
     int (*entry)(uint32_t, void *) =
         (int (*)(uint32_t, void *))(uintptr_t)o->u.th.entry;
     pthread_cleanup_push(thread_slot_cleanup, o);

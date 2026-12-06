@@ -9,6 +9,7 @@
 #include <sys/utsname.h>
 #include <dlfcn.h>
 #include <sys/syscall.h>
+#include <sys/prctl.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
@@ -139,7 +140,9 @@ static void on_fault(int sig, siginfo_t *si, void *ctx)
     }
     {
         extern void dc_dump_recent_calls(void);
-        n = snprintf(buf, sizeof(buf), "[dcrt] crashing thread %ld\n", (long)syscall(SYS_gettid));
+        char tname[17] = "";
+        (void)prctl(PR_GET_NAME, tname, 0, 0, 0);
+        n = snprintf(buf, sizeof(buf), "[dcrt] crashing thread %ld (%s)\n", (long)syscall(SYS_gettid), tname);
         if (n > 0)
             (void)!write(2, buf, (size_t)n);
         dc_dump_recent_calls();
