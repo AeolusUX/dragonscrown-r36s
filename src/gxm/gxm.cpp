@@ -297,7 +297,8 @@ static bool probing() { return g_frame < g_probe_until; }
 // instead of a loop, 16 bind a zero-filled buffer instead (wrong picture,
 // tells whether reading it faults), 32 a plain textured shader instead,
 // 64 a white texture instead, 128 their framebuffer reads done with GL
-// blending instead, 256 log their textures. DCRT_FP_UBO=N at start, a dcrt_fpubo
+// blending instead, 256 log their textures and texture changes, 512 a
+// changed texture gets a new GL texture (for all draws). DCRT_FP_UBO=N at start, a dcrt_fpubo
 // file holding N while the game runs.
 int g_fp_ubo = std::getenv("DCRT_FP_UBO") ? std::atoi(std::getenv("DCRT_FP_UBO")) : 0;
 
@@ -1140,6 +1141,25 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
             ? static_cast<uint32_t>(std::strtoul(std::getenv("DCRT_ASYNC_TEX_MIN"), nullptr, 10)) : 1024u;
         uint32_t src_bytes = 0;
         bool cached = false;
+        if (changed && !upload) {
+            // The picture of a texture already on the GPU changed.
+            static uint32_t reuploads;
+            reuploads++;
+            if ((g_fp_ubo & 256) && reuploads <= 60)
+                std::fprintf(stderr, "[dcrt] gxm: texture %#x %ux%u format %#x changed (gl %u, frame %u, #%u)\n",
+                    address, gxm::get_width(t), gxm::get_height(t), static_cast<unsigned>(format), e.texture, g_frame,
+                    reuploads);
+            // Experiment (dcrt_fpubo bit 512): give the new picture a new GL
+            // texture instead of redefining the one that draws earlier in
+            // this render pass still sample.
+            if (g_fp_ubo & 512) {
+                forget_texture_params(e.texture);
+                glDeleteTextures(1, &e.texture);
+                glGenTextures(1, &e.texture);
+                glBindTexture(e.target, e.texture);
+                upload = true;
+            }
+        }
         if (changed) {
             ProfTimer pt(PROF_TEX_UPLOAD);
             cached = dcgxm::try_etc2_texture(t, h);
