@@ -289,6 +289,15 @@ uint32_t g_probe_until; // see dcrt_gpuprobe below
 // holding N changes it while the game runs (checked every 30 frames).
 int g_view_sync = std::getenv("DCRT_VIEW_SYNC") ? std::atoi(std::getenv("DCRT_VIEW_SYNC")) : 0;
 static bool probing() { return g_frame < g_probe_until; }
+// Experiments on draws whose fragment program reads a uniform buffer (on the
+// Mali-G52 the stage-1 crates' shaders fault with DATA_INVALID_FAULT; they
+// are the only ones in that scene with fragment uniforms). Bits: 1 don't
+// batch them, 2 no multi-texture version, 4 their uniforms in a buffer of
+// their own padded to 256 bytes, 8 copy the uniforms with constant indices
+// instead of a loop, 16 bind a zero-filled buffer instead (wrong picture,
+// tells whether reading it faults). DCRT_FP_UBO=N at start, a dcrt_fpubo
+// file holding N while the game runs.
+int g_fp_ubo = std::getenv("DCRT_FP_UBO") ? std::atoi(std::getenv("DCRT_FP_UBO")) : 0;
 
 // Render pass splitting. On the Mali-G52 a long render pass (many draws
 // into one surface without a flush) can make the fragment job fail with
@@ -381,6 +390,19 @@ void view_sync_file() {
     if (v != g_view_sync) {
         g_view_sync = v;
         std::fprintf(stderr, "[dcrt] gxm: surface view copies sync mode %d (frame %u)\n", v, g_frame);
+    }
+}
+void fp_ubo_file() {
+    FILE *f = std::fopen("dcrt_fpubo", "r");
+    int v = 0;
+    if (f) {
+        if (std::fscanf(f, "%d", &v) != 1)
+            v = 0;
+        std::fclose(f);
+    }
+    if (v != g_fp_ubo) {
+        g_fp_ubo = v;
+        std::fprintf(stderr, "[dcrt] gxm: fragment uniform experiment %d (frame %u)\n", v, g_frame);
     }
 }
 void pass_split_file() {
@@ -1579,6 +1601,9 @@ GLuint fragment_shader(FragmentProgram &fp, const Context &ctx, bool multi = fal
     }
     if (multi)
         key ^= 0x6d756c7469746578ull;
+    const bool unroll = (g_fp_ubo & 8) && fp.uniforms.total;
+    if (unroll)
+        key ^= 0x756e726f6c6cull;
     auto it = fp.shaders.find(key);
     if (it != fp.shaders.end())
         return it->second;
@@ -1600,6 +1625,19 @@ GLuint fragment_shader(FragmentProgram &fp, const Context &ctx, bool multi = fal
     static const bool keep_face_discard = env_flag("DCRT_FS_FACE_DISCARD");
     if (!src.empty() && !keep_face_discard)
         src = std::regex_replace(src, std::regex(R"(void frag_init\(\)\s*\{[\s\S]*?\n\})"), "void frag_init()\n{\n}");
+    if (!src.empty() && unroll) {
+        static const std::regex loop(
+            R"(int i = 0;\s*while \(i < (\d+)\)\s*\{\s*sa\[i \+ (\d+)\] = fragmentData\.buffer0\[i\];\s*i\+\+;\s*\})");
+        std::smatch m;
+        if (std::regex_search(src, m, loop)) {
+            const int n = std::stoi(m[1].str()), base = std::stoi(m[2].str());
+            std::string un;
+            for (int k = 0; k < n; k++)
+                un += "sa[" + std::to_string(base + k) + "] = fragmentData.buffer0[" + std::to_string(k) + "];\n    ";
+            src = m.prefix().str() + un + m.suffix().str();
+            GXM_LOG("frag_%08x: uniform copy unrolled (%d)\n", fp.program->binary_guid, n);
+        }
+    }
     if (!src.empty() && g_fb_fetch_arm)
         src = ext_fetch_to_arm(src, fp.program->binary_guid);
     if (!src.empty() && g_fb_blend) {
@@ -2516,6 +2554,8 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
     VertexProgram &vp = *ctx->vertex_program;
     FragmentProgram &fp = *ctx->fragment_program;
     bool batch_ok = batchable(vp, prim);
+    if ((g_fp_ubo & 1) && fp.uniforms.total)
+        batch_ok = false;
     if (g_list_frame == g_frame)
         g_list[{ vp.program->binary_guid, fp.program->binary_guid, target->address,
             static_cast<uint32_t>(fp.textures_used.count()), batch_ok ? 1u : 0u }]++;
@@ -2539,7 +2579,8 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
             }
         fp.single_unit = n == 1 ? u : -1;
     }
-    bool mt = batch_ok && g_multitex && fp.single_unit >= 0 && !fp.mt_failed;
+    bool mt = batch_ok && g_multitex && fp.single_unit >= 0 && !fp.mt_failed
+        && !((g_fp_ubo & 2) && fp.uniforms.total);
     if (mt && !vertex_shader_batched(vp))
         mt = false;
     if (mt && !fragment_shader(fp, *ctx, true))
@@ -2691,6 +2732,18 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
         const uint32_t def = SCE_GXM_DEFAULT_UNIFORM_BUFFER_CONTAINER_INDEX;
         if (default_buffer && u.offsets[def] != static_cast<uint32_t>(-1))
             std::memcpy(staging.data() + u.offsets[def] * 4, default_buffer, std::min<size_t>(u.sizes[def] * 4, UNIFORM_BYTES));
+        if (binding == 1 && (g_fp_ubo & (4 | 16))) {
+            if (g_fp_ubo & 16)
+                std::fill(staging.begin(), staging.end(), 0);
+            const size_t padded = std::max<size_t>(align(staging.size(), 16u), 256);
+            staging.resize(padded, 0);
+            const GLuint b = g_vertex_ring.take_buffer();
+            glBindBuffer(GL_UNIFORM_BUFFER, b);
+            glBufferData(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(padded), staging.data(), GL_STREAM_DRAW);
+            glBindBufferRange(GL_UNIFORM_BUFFER, 1, b, 0, static_cast<GLsizeiptr>(padded));
+            g_vertex_ring.retire(b);
+            return;
+        }
         const size_t at = g_uniform_ring.push(staging.data(), staging.size(), static_cast<size_t>(g_ubo_align));
         bind_ubo(binding, g_uniform_ring.last, at, staging.size());
     };
@@ -4122,6 +4175,7 @@ int gxm_present_surface(const void *base, uint32_t width, uint32_t height) {
         pass_split_file();
         live_skip_file();
         view_sync_file();
+        fp_ubo_file();
         if (access("dcrt_listdraws", F_OK) == 0) {
             unlink("dcrt_listdraws");
             g_list_frame = g_frame + 1;
