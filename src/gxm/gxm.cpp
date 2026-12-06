@@ -303,7 +303,11 @@ static bool probing() { return g_frame < g_probe_until; }
 // 4096 their texture coordinates clamped to 0-1 in the shader, 8192 a
 // 512x512 white RGBA8 texture instead. DCRT_FP_UBO=N at start, a dcrt_fpubo
 // file holding N while the game runs.
-int g_fp_ubo = std::getenv("DCRT_FP_UBO") ? std::atoi(std::getenv("DCRT_FP_UBO")) : 0;
+// On the Mali-G52 the default is 2048: nearest filtering stops the faults
+// with the crates' real picture (Pocket AIS, 2026-12-07). DCRT_FP_UBO=0
+// turns that off.
+int g_fp_ubo_base = std::getenv("DCRT_FP_UBO") ? std::atoi(std::getenv("DCRT_FP_UBO")) : 0;
+int g_fp_ubo = g_fp_ubo_base;
 
 // Render pass splitting. On the Mali-G52 a long render pass (many draws
 // into one surface without a flush) can make the fragment job fail with
@@ -401,7 +405,7 @@ void view_sync_file() {
 bool g_tex_purge;
 void fp_ubo_file() {
     FILE *f = std::fopen("dcrt_fpubo", "r");
-    int v = 0;
+    int v = g_fp_ubo_base;
     if (f) {
         if (std::fscanf(f, "%d", &v) != 1)
             v = 0;
@@ -1928,6 +1932,11 @@ bool gl_ready() {
             } else if (!g_fb_fetch && !fetch_off) {
                 g_fb_fetch = true;
                 g_fb_blend = true;
+            }
+            if (const char *r = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
+                r && std::strstr(r, "Mali-G52") && !std::getenv("DCRT_FP_UBO")) {
+                g_fp_ubo = g_fp_ubo_base = 2048;
+                GXM_LOG("Mali-G52: nearest filtering for textures of fragment programs with uniforms\n");
             }
             GXM_LOG("renderer ready (UBO align %d, max UBO %d bytes, vertex SSBOs %d, framebuffer fetch %s)\n",
                 g_ubo_align, maxubo, vssbo,
