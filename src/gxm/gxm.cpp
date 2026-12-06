@@ -280,6 +280,8 @@ void prof_mark(int slot, std::chrono::steady_clock::time_point &t) {
 }
 GLint g_ubo_align = 256;
 uint32_t g_frame;
+uint32_t g_probe_until; // see dcrt_gpuprobe below
+static bool probing() { return g_frame < g_probe_until; }
 uint32_t g_draws, g_scenes; // since the last stats line
 uint32_t g_white_draws; // plain-colour draws in textured batches (white_alias)
 uint32_t g_scene_draws; // draws in the current scene
@@ -290,10 +292,19 @@ uint32_t g_scene_draws; // draws in the current scene
 // that faults; with DCRT_GL_FINISH=1, the scene.
 static int g_kmsg_fd = -2;
 uint32_t g_kmsg_faults;
+// A file named dcrt_gpuprobe in the working directory (checked every 30
+// frames, then removed) turns on, for the next 3 frames, a glFinish and a
+// kernel-log check after every draw and every batch, so the log names the
+// draw or batch that makes the GPU fault. Needs /dev/kmsg to be readable.
+static bool g_probe_open_tried;
 static bool kmsg_open() {
+    if (g_kmsg_fd == -1 && probing() && !g_probe_open_tried) {
+        g_probe_open_tried = true;
+        g_kmsg_fd = -2;
+    }
     if (g_kmsg_fd == -2) {
         g_kmsg_fd = -1;
-        if (env_flag("DCRT_KMSG")) {
+        if (env_flag("DCRT_KMSG") || probing()) {
             g_kmsg_fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
             if (g_kmsg_fd < 0)
                 std::fprintf(stderr, "[dcrt] gxm: kmsg: cannot open /dev/kmsg (errno %d)\n", errno);
@@ -2345,6 +2356,15 @@ void batch_flush() {
             glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(b.indices.size()), GL_UNSIGNED_INT,
                 reinterpret_cast<const void *>(i_at));
         prof_mark(PROF_F_DRAW, tm);
+        if (probing()) {
+            glFinish();
+            char where[256];
+            std::snprintf(where, sizeof where,
+                "frame %u batch of %u draws (vp %08x fp %08x mt %d ntex %d vertices %u indices %zu i16 %d)", g_frame,
+                b.draws, b.vp->program->binary_guid, b.fp ? b.fp->program->binary_guid : 0u, b.mt ? 1 : 0, b.ntex,
+                b.vertices, b.indices.size(), i16 ? 1 : 0);
+            kmsg_check(where);
+        }
         g_batched_draws += b.draws;
         g_batch_flushes++;
     }
@@ -2995,7 +3015,15 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
         return 0;
     }();
     const bool uses_tex = fp.textures_used.any();
-    if (per_draw == 1)
+    if (probing()) {
+        glFinish();
+        char where[256];
+        std::snprintf(where, sizeof where,
+            "frame %u draw %u (vp %08x fp %08x prim %#x n %u tex %d target %#x %ux%u)", g_frame, g_scene_draws,
+            vp.program->binary_guid, fp.program->binary_guid, prim, index_count,
+            static_cast<int>(fp.textures_used.count()), target->address, target->gl_width, target->gl_height);
+        kmsg_check(where);
+    } else if (per_draw == 1)
         glFlush();
     else if (per_draw == 2 || (per_draw == 3 && uses_tex) || (per_draw == 4 && !uses_tex)
         || (per_draw == 5 && (ctx->stencil_func == SCE_GXM_STENCIL_FUNC_NEVER || ctx->stencil_write_mask))) {
@@ -3949,6 +3977,12 @@ int gxm_present_surface(const void *base, uint32_t width, uint32_t height) {
     // A file named dcrt_shot in the working directory asks for the next
     // frame (checked every 30 frames); it is removed once written.
     bool shot = false;
+    if (g_frame % 30 == 0 && access("dcrt_gpuprobe", F_OK) == 0) {
+        unlink("dcrt_gpuprobe");
+        g_probe_until = g_frame + 4;
+        GXM_LOG("gpu probe: finishing and checking the kernel log after every draw, frames %u-%u\n", g_frame + 1,
+            g_probe_until - 1);
+    }
     if (g_frame % 30 == 0 && access("dcrt_shot", F_OK) == 0) {
         shot = true;
         unlink("dcrt_shot");
