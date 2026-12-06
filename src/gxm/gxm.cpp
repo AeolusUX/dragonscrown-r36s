@@ -282,32 +282,14 @@ void prof_mark(int slot, std::chrono::steady_clock::time_point &t) {
 GLint g_ubo_align = 256;
 uint32_t g_frame;
 uint32_t g_probe_until; // see dcrt_gpuprobe below
-// What to do before copying a surface into its view in the middle of a
-// scene: 0 nothing, 1 glFlush, 2 glFinish. On the Mali-G52 the scene that
-// makes such a copy faults (DATA_INVALID_FAULT) every frame, leaving parts
-// of the picture undrawn. DCRT_VIEW_SYNC=N at start; a dcrt_viewsync file
-// holding N changes it while the game runs (checked every 30 frames).
-int g_view_sync = std::getenv("DCRT_VIEW_SYNC") ? std::atoi(std::getenv("DCRT_VIEW_SYNC")) : 0;
 static bool probing() { return g_frame < g_probe_until; }
-// Experiments on draws whose fragment program reads a uniform buffer (on the
-// Mali-G52 the stage-1 crates' shaders fault with DATA_INVALID_FAULT; they
-// are the only ones in that scene with fragment uniforms). Bits: 1 don't
-// batch them, 2 no multi-texture version, 4 their uniforms in a buffer of
-// their own padded to 256 bytes, 8 copy the uniforms with constant indices
-// instead of a loop, 16 bind a zero-filled buffer instead (wrong picture,
-// tells whether reading it faults), 32 a plain textured shader instead,
-// 64 a white texture instead, 128 their framebuffer reads done with GL
-// blending instead, 256 log their textures and texture changes, 512 a
-// changed texture gets a new GL texture (for all draws), 1024 no ETC2
-// cache (all textures are uploaded again), 2048 nearest filtering for them,
-// 4096 their texture coordinates clamped to 0-1 in the shader, 8192 a
-// 512x512 white RGBA8 texture instead. DCRT_FP_UBO=N at start, a dcrt_fpubo
-// file holding N while the game runs.
-// On the Mali-G52 the default is 2048: nearest filtering stops the faults
-// with the crates' real picture (Pocket AIS, 2026-12-07). DCRT_FP_UBO=0
-// turns that off.
-int g_fp_ubo_base = std::getenv("DCRT_FP_UBO") ? std::atoi(std::getenv("DCRT_FP_UBO")) : 0;
-int g_fp_ubo = g_fp_ubo_base;
+// On the Mali-G52 (driver seen on dArkOS RK3562 devices) the fragment job
+// fails with DATA_INVALID_FAULT while textures of fragment programs that
+// read uniforms are filtered linearly (the stage-1 crates, programs of the
+// 7a72ef54 family), and the tiles it covers keep stale content ("stuck
+// textures"). With nearest filtering for those textures there are no
+// faults. On by default on the Mali-G52; DCRT_UNIFORM_FS_NEAREST=0/1 forces.
+bool g_uniform_fs_nearest;
 
 // Render pass splitting. On the Mali-G52 a long render pass (many draws
 // into one surface without a flush) can make the fragment job fail with
@@ -389,35 +371,6 @@ void live_list_report() {
     g_list_frame = ~0u;
 }
 
-void view_sync_file() {
-    FILE *f = std::fopen("dcrt_viewsync", "r");
-    if (!f)
-        return;
-    int v = 0;
-    if (std::fscanf(f, "%d", &v) != 1)
-        v = 0;
-    std::fclose(f);
-    if (v != g_view_sync) {
-        g_view_sync = v;
-        std::fprintf(stderr, "[dcrt] gxm: surface view copies sync mode %d (frame %u)\n", v, g_frame);
-    }
-}
-bool g_tex_purge;
-void fp_ubo_file() {
-    FILE *f = std::fopen("dcrt_fpubo", "r");
-    int v = g_fp_ubo_base;
-    if (f) {
-        if (std::fscanf(f, "%d", &v) != 1)
-            v = 0;
-        std::fclose(f);
-    }
-    if (v != g_fp_ubo) {
-        if ((v ^ g_fp_ubo) & 1024)
-            g_tex_purge = true;
-        g_fp_ubo = v;
-        std::fprintf(stderr, "[dcrt] gxm: fragment uniform experiment %d (frame %u)\n", v, g_frame);
-    }
-}
 void pass_split_file() {
     FILE *f = std::fopen("dcrt_passsplit", "r");
     if (!f)
@@ -923,24 +876,6 @@ uint32_t g_tex_evicted;
 void texture_evict() {
     static const uint32_t age = std::getenv("DCRT_TEX_EVICT")
         ? static_cast<uint32_t>(std::strtoul(std::getenv("DCRT_TEX_EVICT"), nullptr, 10)) : 1800u;
-    if (g_tex_purge) {
-        g_tex_purge = false;
-        size_t n = 0;
-        for (auto it = g_textures.begin(); it != g_textures.end();) {
-            if (!it->second.async_pending) {
-                if (it->second.texture) {
-                    forget_texture_params(it->second.texture);
-                    glDeleteTextures(1, &it->second.texture);
-                }
-                it = g_textures.erase(it);
-                n++;
-            } else {
-                ++it;
-            }
-        }
-        std::fprintf(stderr, "[dcrt] gxm: %zu textures dropped, uploaded again on next use\n", n);
-        return;
-    }
     if (!age || g_frame % 120 != 0 || g_frame < age)
         return;
     for (auto it = g_textures.begin(); it != g_textures.end();) {
@@ -1091,10 +1026,6 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
             static const bool copy_always = env_flag("DCRT_SURFACE_VIEW_ALWAYS");
             if (copy_always || v.writes != s.writes) {
                 v.writes = s.writes;
-                if (g_view_sync == 1)
-                    glFlush();
-                else if (g_view_sync >= 2)
-                    glFinish();
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, s.fbo);
                 glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, static_cast<GLsizei>(std::min(vw, s.gl_width)),
                     static_cast<GLsizei>(std::min(vh, s.gl_height)));
@@ -1169,28 +1100,9 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
             ? static_cast<uint32_t>(std::strtoul(std::getenv("DCRT_ASYNC_TEX_MIN"), nullptr, 10)) : 1024u;
         uint32_t src_bytes = 0;
         bool cached = false;
-        if (changed && !upload) {
-            // The picture of a texture already on the GPU changed.
-            static uint32_t reuploads;
-            reuploads++;
-            if ((g_fp_ubo & 256) && reuploads <= 60)
-                std::fprintf(stderr, "[dcrt] gxm: texture %#x %ux%u format %#x changed (gl %u, frame %u, #%u)\n",
-                    address, gxm::get_width(t), gxm::get_height(t), static_cast<unsigned>(format), e.texture, g_frame,
-                    reuploads);
-            // Experiment (dcrt_fpubo bit 512): give the new picture a new GL
-            // texture instead of redefining the one that draws earlier in
-            // this render pass still sample.
-            if (g_fp_ubo & 512) {
-                forget_texture_params(e.texture);
-                glDeleteTextures(1, &e.texture);
-                glGenTextures(1, &e.texture);
-                glBindTexture(e.target, e.texture);
-                upload = true;
-            }
-        }
         if (changed) {
             ProfTimer pt(PROF_TEX_UPLOAD);
-            cached = !(g_fp_ubo & 1024) && dcgxm::try_etc2_texture(t, h);
+            cached = dcgxm::try_etc2_texture(t, h);
         }
         if (cached) {
             e.hash = h;
@@ -1651,15 +1563,6 @@ GLuint fragment_shader(FragmentProgram &fp, const Context &ctx, bool multi = fal
     }
     if (multi)
         key ^= 0x6d756c7469746578ull;
-    const bool unroll = (g_fp_ubo & 8) && fp.uniforms.total;
-    if (unroll)
-        key ^= 0x756e726f6c6cull;
-    const bool clamp_uv = (g_fp_ubo & 4096) && fp.uniforms.total;
-    if (clamp_uv)
-        key ^= 0x636c616d70ull;
-    const bool emu_blend = g_fb_blend || ((g_fp_ubo & 128) && fp.uniforms.total);
-    if (emu_blend && !g_fb_blend)
-        key ^= 0x656d75626cull;
     auto it = fp.shaders.find(key);
     if (it != fp.shaders.end())
         return it->second;
@@ -1681,27 +1584,9 @@ GLuint fragment_shader(FragmentProgram &fp, const Context &ctx, bool multi = fal
     static const bool keep_face_discard = env_flag("DCRT_FS_FACE_DISCARD");
     if (!src.empty() && !keep_face_discard)
         src = std::regex_replace(src, std::regex(R"(void frag_init\(\)\s*\{[\s\S]*?\n\})"), "void frag_init()\n{\n}");
-    if (!src.empty() && clamp_uv) {
-        src = std::regex_replace(src, std::regex(R"(\(fragTex_(\w+), v_TexCoord(\d)\.xy\))"),
-            "(fragTex_$1, clamp(v_TexCoord$2.xy, vec2(0.0), vec2(1.0)))");
-        GXM_LOG("frag_%08x: texture coordinates clamped\n", fp.program->binary_guid);
-    }
-    if (!src.empty() && unroll) {
-        static const std::regex loop(
-            R"(int i = 0;\s*while \(i < (\d+)\)\s*\{\s*sa\[i \+ (\d+)\] = fragmentData\.buffer0\[i\];\s*i\+\+;\s*\})");
-        std::smatch m;
-        if (std::regex_search(src, m, loop)) {
-            const int n = std::stoi(m[1].str()), base = std::stoi(m[2].str());
-            std::string un;
-            for (int k = 0; k < n; k++)
-                un += "sa[" + std::to_string(base + k) + "] = fragmentData.buffer0[" + std::to_string(k) + "];\n    ";
-            src = m.prefix().str() + un + m.suffix().str();
-            GXM_LOG("frag_%08x: uniform copy unrolled (%d)\n", fp.program->binary_guid, n);
-        }
-    }
     if (!src.empty() && g_fb_fetch_arm)
         src = ext_fetch_to_arm(src, fp.program->binary_guid);
-    if (!src.empty() && emu_blend) {
+    if (!src.empty() && g_fb_blend) {
         int rewritten;
         src = ext_fetch_to_blend(src, fp.program->binary_guid, rewritten);
         if (rewritten)
@@ -1933,10 +1818,12 @@ bool gl_ready() {
                 g_fb_fetch = true;
                 g_fb_blend = true;
             }
-            if (const char *r = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
-                r && std::strstr(r, "Mali-G52") && !std::getenv("DCRT_FP_UBO")) {
-                g_fp_ubo = g_fp_ubo_base = 2048;
-                GXM_LOG("Mali-G52: nearest filtering for textures of fragment programs with uniforms\n");
+            {
+                const char *r = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
+                const char *e = std::getenv("DCRT_UNIFORM_FS_NEAREST");
+                g_uniform_fs_nearest = e ? env_flag("DCRT_UNIFORM_FS_NEAREST") : r && std::strstr(r, "Mali-G52");
+                if (g_uniform_fs_nearest)
+                    GXM_LOG("nearest filtering for textures of fragment programs with uniforms (Mali-G52 workaround)\n");
             }
             GXM_LOG("renderer ready (UBO align %d, max UBO %d bytes, vertex SSBOs %d, framebuffer fetch %s)\n",
                 g_ubo_align, maxubo, vssbo,
@@ -2620,8 +2507,6 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
     VertexProgram &vp = *ctx->vertex_program;
     FragmentProgram &fp = *ctx->fragment_program;
     bool batch_ok = batchable(vp, prim);
-    if ((g_fp_ubo & 1) && fp.uniforms.total)
-        batch_ok = false;
     if (g_list_frame == g_frame)
         g_list[{ vp.program->binary_guid, fp.program->binary_guid, target->address,
             static_cast<uint32_t>(fp.textures_used.count()), batch_ok ? 1u : 0u }]++;
@@ -2645,8 +2530,8 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
             }
         fp.single_unit = n == 1 ? u : -1;
     }
-    bool mt = batch_ok && g_multitex && fp.single_unit >= 0 && !fp.mt_failed
-        && !((g_fp_ubo & (2 | 32 | 64 | 2048 | 4096 | 8192)) && fp.uniforms.total);
+    const bool nearest = g_uniform_fs_nearest && fp.uniforms.total && fp.textures_used.any();
+    bool mt = batch_ok && g_multitex && fp.single_unit >= 0 && !fp.mt_failed && !nearest;
     if (mt && !vertex_shader_batched(vp))
         mt = false;
     if (mt && !fragment_shader(fp, *ctx, true))
@@ -2745,17 +2630,6 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
     // FS 1 samples unit 0 times the colour; FS 2 outputs the colour only.
     static const int simple_fs = std::getenv("DCRT_SIMPLE_FS") ? std::atoi(std::getenv("DCRT_SIMPLE_FS")) : 0;
     static const bool simple_vs = env_flag("DCRT_SIMPLE_VS");
-    if ((g_fp_ubo & 32) && fp.uniforms.total && fp.textures_used.any()) {
-        static GLuint plain;
-        if (!plain)
-            plain = compile(GL_FRAGMENT_SHADER,
-                "#version 310 es\nprecision highp float;\nlayout(binding = 0) uniform highp sampler2D t;\n"
-                "layout(location = 1) in vec4 v_Color0;\nlayout(location = 4) in vec4 v_TexCoord0;\n"
-                "layout(location = 0) out vec4 o;\nvoid main() { o = texture(t, v_TexCoord0.xy) * v_Color0; }\n",
-                "plain fragment");
-        if (plain)
-            fs = plain;
-    }
     if (fp.textures_used.any() && (simple_fs || simple_vs)) {
         static GLuint sfs[3], svs;
         if (simple_fs >= 1 && simple_fs <= 2) {
@@ -2809,18 +2683,6 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
         const uint32_t def = SCE_GXM_DEFAULT_UNIFORM_BUFFER_CONTAINER_INDEX;
         if (default_buffer && u.offsets[def] != static_cast<uint32_t>(-1))
             std::memcpy(staging.data() + u.offsets[def] * 4, default_buffer, std::min<size_t>(u.sizes[def] * 4, UNIFORM_BYTES));
-        if (binding == 1 && (g_fp_ubo & (4 | 16))) {
-            if (g_fp_ubo & 16)
-                std::fill(staging.begin(), staging.end(), 0);
-            const size_t padded = std::max<size_t>(align(staging.size(), 16u), 256);
-            staging.resize(padded, 0);
-            const GLuint b = g_vertex_ring.take_buffer();
-            glBindBuffer(GL_UNIFORM_BUFFER, b);
-            glBufferData(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(padded), staging.data(), GL_STREAM_DRAW);
-            glBindBufferRange(GL_UNIFORM_BUFFER, 1, b, 0, static_cast<GLsizeiptr>(padded));
-            g_vertex_ring.retire(b);
-            return;
-        }
         const size_t at = g_uniform_ring.push(staging.data(), staging.size(), static_cast<size_t>(g_ubo_align));
         bind_ubo(binding, g_uniform_ring.last, at, staging.size());
     };
@@ -2959,16 +2821,15 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
         c_glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         c_glDisable(GL_BLEND);
     }
-    const int fetch_blend = g_fb_blend || ((g_fp_ubo & 128) && fp.uniforms.total) ? fp.fetch_blend : 0;
-    if (fetch_blend) {
+    if (fp.fetch_blend) {
         c_glEnable(GL_BLEND);
-        if (fetch_blend == 4)
+        if (fp.fetch_blend == 4)
             c_glBlendEquationSeparate(GL_FUNC_REVERSE_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT);
         else
             c_glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-        if (fetch_blend == 2)
+        if (fp.fetch_blend == 2)
             c_glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        else if (fetch_blend == 3 || fetch_blend == 4)
+        else if (fp.fetch_blend == 3 || fp.fetch_blend == 4)
             c_glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         else
             c_glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -2984,97 +2845,17 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
             if (fp.textures_used[i])
                 bind_texture(static_cast<GLuint>(i), ctx->textures[i], target);
         }
-        if ((g_fp_ubo & 256) && fp.uniforms.total) {
-            static std::unordered_set<uint64_t> logged;
+        if (nearest) {
             for (int i = 0; i < SCE_GXM_MAX_TEXTURE_UNITS; i++) {
                 if (!fp.textures_used[i])
                     continue;
-                const SceGxmTexture &t = ctx->textures[i];
-                const uint32_t *w = reinterpret_cast<const uint32_t *>(&t);
-                const uint64_t id = (static_cast<uint64_t>(w[2]) << 32) ^ w[0] ^ (static_cast<uint64_t>(w[1]) << 7) ^ w[3];
-                if (logged.size() >= 40 || !logged.insert(id).second)
-                    continue;
                 glActiveTexture(GL_TEXTURE0 + i);
-                GLint name = 0, base = 0, maxl = 0, immut = 0, minf = 0, magf = 0, ws = 0, wt = 0;
+                GLint name = 0;
                 glGetIntegerv(GL_TEXTURE_BINDING_2D, &name);
-                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, &base);
-                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, &maxl);
-                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_IMMUTABLE_FORMAT, &immut);
-                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &minf);
-                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &magf);
-                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &ws);
-                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &wt);
-                std::string levels;
-                static const auto glGetTexLevelParameteriv =
-                    reinterpret_cast<PFNGLGETTEXLEVELPARAMETERIVPROC>(video_gl_proc("glGetTexLevelParameteriv"));
-                for (int l = 0; glGetTexLevelParameteriv && l < 14; l++) {
-                    GLint lw = 0, lh = 0, lf = 0, lc = 0;
-                    glGetTexLevelParameteriv(GL_TEXTURE_2D, l, GL_TEXTURE_WIDTH, &lw);
-                    glGetTexLevelParameteriv(GL_TEXTURE_2D, l, GL_TEXTURE_HEIGHT, &lh);
-                    if (!lw && l > maxl)
-                        break;
-                    glGetTexLevelParameteriv(GL_TEXTURE_2D, l, GL_TEXTURE_INTERNAL_FORMAT, &lf);
-                    glGetTexLevelParameteriv(GL_TEXTURE_2D, l, GL_TEXTURE_COMPRESSED, &lc);
-                    char b[64];
-                    std::snprintf(b, sizeof b, " L%d %dx%d %#x%s", l, lw, lh, lf, lc ? "c" : "");
-                    levels += b;
-                }
-                const bool surf = g_surfaces.count(t.data_addr << 2) != 0;
-                std::fprintf(stderr,
-                    "[dcrt] gxm: fp %08x unit %d texture %#x %ux%u format %#x type %#x mips %u%s words %08x %08x %08x %08x: "
-                    "gl %d base %d max %d immutable %d min %#x mag %#x wrap %#x/%#x error %#x;%s\n",
-                    fp.program->binary_guid, i, t.data_addr << 2, gxm::get_width(t), gxm::get_height(t),
-                    static_cast<unsigned>(gxm::get_format(t)), static_cast<unsigned>(t.texture_type()), t.true_mip_count(),
-                    surf ? " (surface)" : "", w[0], w[1], w[2], w[3], name, base, maxl, immut, minf, magf, ws, wt,
-                    glGetError(), levels.c_str());
-            }
-        }
-        if ((g_fp_ubo & 2048) && fp.uniforms.total) {
-            for (int i = 0; i < SCE_GXM_MAX_TEXTURE_UNITS; i++)
-                if (fp.textures_used[i]) {
-                    glActiveTexture(GL_TEXTURE0 + i);
-                    GLint name = 0;
-                    glGetIntegerv(GL_TEXTURE_BINDING_2D, &name);
-                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-                    forget_texture_params(static_cast<GLuint>(name));
-                }
-        }
-        if ((g_fp_ubo & 8192) && fp.uniforms.total) {
-            static GLuint big;
-            if (!big) {
-                std::vector<uint32_t> px(512 * 512, 0xFFFFFFFFu);
-                glGenTextures(1, &big);
-                glBindTexture(GL_TEXTURE_2D, big);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-            }
-            for (int i = 0; i < SCE_GXM_MAX_TEXTURE_UNITS; i++)
-                if (fp.textures_used[i]) {
-                    glActiveTexture(GL_TEXTURE0 + i);
-                    glBindTexture(GL_TEXTURE_2D, big);
-                }
-        }
-        if ((g_fp_ubo & 64) && fp.uniforms.total) {
-            static GLuint white;
-            if (!white) {
-                const uint32_t px = 0xFFFFFFFFu;
-                glGenTextures(1, &white);
-                glBindTexture(GL_TEXTURE_2D, white);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &px);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+                forget_texture_params(static_cast<GLuint>(name)); // other draws set their filters again
             }
-            for (int i = 0; i < SCE_GXM_MAX_TEXTURE_UNITS; i++)
-                if (fp.textures_used[i]) {
-                    glActiveTexture(GL_TEXTURE0 + i);
-                    glBindTexture(GL_TEXTURE_2D, white);
-                }
         }
     }
 
@@ -4344,8 +4125,6 @@ int gxm_present_surface(const void *base, uint32_t width, uint32_t height) {
     if (g_frame % 30 == 0) {
         pass_split_file();
         live_skip_file();
-        view_sync_file();
-        fp_ubo_file();
         if (access("dcrt_listdraws", F_OK) == 0) {
             unlink("dcrt_listdraws");
             g_list_frame = g_frame + 1;
