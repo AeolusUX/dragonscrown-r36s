@@ -25,6 +25,7 @@
 extern "C" __attribute__((weak)) void dcrt_audio_summary(char *out, size_t size);
 
 #include <algorithm>
+#include <map>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -311,6 +312,58 @@ void pass_count(uint32_t tris) {
         g_pass_draws = g_pass_tris = 0;
     }
 }
+// Live bisecting of GPU faults (debugging). A file named dcrt_skip in the
+// working directory (read every 30 frames; removing it ends skipping) holds
+// words that leave draws out: "all", "tex", "notex", "fp:GUID", "vp:GUID",
+// "target:ADDR" (hex). A file named dcrt_listdraws is removed and makes the
+// next frame log every distinct program pair drawn, with its target.
+struct LiveSkip {
+    bool any = false, all = false, tex = false, notex = false;
+    std::vector<uint32_t> fps, vps, targets;
+};
+LiveSkip g_skip;
+std::string g_skip_text;
+uint32_t g_list_frame = ~0u;
+std::map<std::array<uint32_t, 5>, uint32_t> g_list;
+void live_skip_file() {
+    std::string text;
+    if (FILE *f = std::fopen("dcrt_skip", "r")) {
+        char buf[1024];
+        const size_t n = std::fread(buf, 1, sizeof buf - 1, f);
+        std::fclose(f);
+        text.assign(buf, n);
+    }
+    if (text == g_skip_text)
+        return;
+    g_skip_text = text;
+    LiveSkip k;
+    char word[64];
+    for (const char *p = text.c_str(); std::sscanf(p, "%63s", word) == 1;) {
+        p = std::strstr(p, word) + std::strlen(word);
+        const std::string w = word;
+        if (w == "all") k.all = true;
+        else if (w == "tex") k.tex = true;
+        else if (w == "notex") k.notex = true;
+        else if (!w.compare(0, 3, "fp:")) k.fps.push_back(static_cast<uint32_t>(std::strtoul(word + 3, nullptr, 16)));
+        else if (!w.compare(0, 3, "vp:")) k.vps.push_back(static_cast<uint32_t>(std::strtoul(word + 3, nullptr, 16)));
+        else if (!w.compare(0, 7, "target:"))
+            k.targets.push_back(static_cast<uint32_t>(std::strtoul(word + 7, nullptr, 16)));
+    }
+    k.any = k.all || k.tex || k.notex || !k.fps.empty() || !k.vps.empty() || !k.targets.empty();
+    g_skip = k;
+    std::fprintf(stderr, "[dcrt] gxm: skipping draws (frame %u): %s\n", g_frame, k.any ? text.c_str() : "none");
+}
+void live_list_report() {
+    if (g_list_frame == ~0u || g_frame <= g_list_frame)
+        return;
+    std::fprintf(stderr, "[dcrt] gxm: draws in frame %u (vp fp target textures batched: count):\n", g_list_frame);
+    for (const auto &[k, n] : g_list)
+        std::fprintf(stderr, "[dcrt] gxm:   vp %08x fp %08x target %#x tex %u batched %u: %u\n", k[0], k[1], k[2], k[3],
+            k[4], n);
+    g_list.clear();
+    g_list_frame = ~0u;
+}
+
 void pass_split_file() {
     FILE *f = std::fopen("dcrt_passsplit", "r");
     if (!f)
@@ -2436,11 +2489,23 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
     Surface *target = ctx->target;
     if (!target || !index_count)
         return 0;
-    target->writes++;
 
     VertexProgram &vp = *ctx->vertex_program;
     FragmentProgram &fp = *ctx->fragment_program;
     bool batch_ok = batchable(vp, prim);
+    if (g_list_frame == g_frame)
+        g_list[{ vp.program->binary_guid, fp.program->binary_guid, target->address,
+            static_cast<uint32_t>(fp.textures_used.count()), batch_ok ? 1u : 0u }]++;
+    if (g_skip.any) {
+        const auto has = [](const std::vector<uint32_t> &v, uint32_t x) {
+            return std::find(v.begin(), v.end(), x) != v.end();
+        };
+        const bool tex = fp.textures_used.any();
+        if (g_skip.all || (g_skip.tex && tex) || (g_skip.notex && !tex) || has(g_skip.fps, fp.program->binary_guid)
+            || has(g_skip.vps, vp.program->binary_guid) || has(g_skip.targets, target->address))
+            return 0;
+    }
+    target->writes++;
     static std::vector<uint8_t> key;
     if (fp.single_unit == -2) {
         int n = 0, u = -1;
@@ -4029,8 +4094,15 @@ int gxm_present_surface(const void *base, uint32_t width, uint32_t height) {
     // A file named dcrt_shot in the working directory asks for the next
     // frame (checked every 30 frames); it is removed once written.
     bool shot = false;
-    if (g_frame % 30 == 0)
+    live_list_report();
+    if (g_frame % 30 == 0) {
         pass_split_file();
+        live_skip_file();
+        if (access("dcrt_listdraws", F_OK) == 0) {
+            unlink("dcrt_listdraws");
+            g_list_frame = g_frame + 1;
+        }
+    }
     if (g_frame % 30 == 0 && access("dcrt_gpuprobe", F_OK) == 0) {
         unlink("dcrt_gpuprobe");
         g_probe_until = g_frame + 4;
