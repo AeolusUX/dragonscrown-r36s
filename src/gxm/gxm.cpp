@@ -297,7 +297,7 @@ static bool probing() { return g_frame < g_probe_until; }
 // instead of a loop, 16 bind a zero-filled buffer instead (wrong picture,
 // tells whether reading it faults), 32 a plain textured shader instead,
 // 64 a white texture instead, 128 their framebuffer reads done with GL
-// blending instead. DCRT_FP_UBO=N at start, a dcrt_fpubo
+// blending instead, 256 log their textures. DCRT_FP_UBO=N at start, a dcrt_fpubo
 // file holding N while the game runs.
 int g_fp_ubo = std::getenv("DCRT_FP_UBO") ? std::atoi(std::getenv("DCRT_FP_UBO")) : 0;
 
@@ -2922,6 +2922,51 @@ int draw(Context *ctx, SceGxmPrimitiveType prim, SceGxmIndexFormat index_format,
         for (int i = 0; i < SCE_GXM_MAX_TEXTURE_UNITS; i++) {
             if (fp.textures_used[i])
                 bind_texture(static_cast<GLuint>(i), ctx->textures[i], target);
+        }
+        if ((g_fp_ubo & 256) && fp.uniforms.total) {
+            static std::unordered_set<uint64_t> logged;
+            for (int i = 0; i < SCE_GXM_MAX_TEXTURE_UNITS; i++) {
+                if (!fp.textures_used[i])
+                    continue;
+                const SceGxmTexture &t = ctx->textures[i];
+                const uint32_t *w = reinterpret_cast<const uint32_t *>(&t);
+                const uint64_t id = (static_cast<uint64_t>(w[2]) << 32) ^ w[0] ^ (static_cast<uint64_t>(w[1]) << 7) ^ w[3];
+                if (logged.size() >= 40 || !logged.insert(id).second)
+                    continue;
+                glActiveTexture(GL_TEXTURE0 + i);
+                GLint name = 0, base = 0, maxl = 0, immut = 0, minf = 0, magf = 0, ws = 0, wt = 0;
+                glGetIntegerv(GL_TEXTURE_BINDING_2D, &name);
+                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, &base);
+                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, &maxl);
+                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_IMMUTABLE_FORMAT, &immut);
+                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &minf);
+                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &magf);
+                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &ws);
+                glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &wt);
+                std::string levels;
+                static const auto glGetTexLevelParameteriv =
+                    reinterpret_cast<PFNGLGETTEXLEVELPARAMETERIVPROC>(video_gl_proc("glGetTexLevelParameteriv"));
+                for (int l = 0; glGetTexLevelParameteriv && l < 14; l++) {
+                    GLint lw = 0, lh = 0, lf = 0, lc = 0;
+                    glGetTexLevelParameteriv(GL_TEXTURE_2D, l, GL_TEXTURE_WIDTH, &lw);
+                    glGetTexLevelParameteriv(GL_TEXTURE_2D, l, GL_TEXTURE_HEIGHT, &lh);
+                    if (!lw && l > maxl)
+                        break;
+                    glGetTexLevelParameteriv(GL_TEXTURE_2D, l, GL_TEXTURE_INTERNAL_FORMAT, &lf);
+                    glGetTexLevelParameteriv(GL_TEXTURE_2D, l, GL_TEXTURE_COMPRESSED, &lc);
+                    char b[64];
+                    std::snprintf(b, sizeof b, " L%d %dx%d %#x%s", l, lw, lh, lf, lc ? "c" : "");
+                    levels += b;
+                }
+                const bool surf = g_surfaces.count(t.data_addr << 2) != 0;
+                std::fprintf(stderr,
+                    "[dcrt] gxm: fp %08x unit %d texture %#x %ux%u format %#x type %#x mips %u%s words %08x %08x %08x %08x: "
+                    "gl %d base %d max %d immutable %d min %#x mag %#x wrap %#x/%#x error %#x;%s\n",
+                    fp.program->binary_guid, i, t.data_addr << 2, gxm::get_width(t), gxm::get_height(t),
+                    static_cast<unsigned>(gxm::get_format(t)), static_cast<unsigned>(t.texture_type()), t.true_mip_count(),
+                    surf ? " (surface)" : "", w[0], w[1], w[2], w[3], name, base, maxl, immut, minf, magf, ws, wt,
+                    glGetError(), levels.c_str());
+            }
         }
         if ((g_fp_ubo & 64) && fp.uniforms.total) {
             static GLuint white;
