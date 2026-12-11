@@ -267,7 +267,7 @@ enum { PROF_DRAW, PROF_TEX_HASH, PROF_TEX_UPLOAD, PROF_SHADER, PROF_END_SCENE, P
 uint64_t g_prof[PROF_COUNT];
 // What happened in the current frame, for the perf recorder's hitch lines.
 struct FrameEvents {
-    uint32_t tex_uploads, tex_etc2, tex_async_queued, tex_async_landed;
+    uint32_t tex_uploads, tex_etc2, tex_etc2_bg, tex_async_queued, tex_async_landed;
     uint32_t glsl_translated, programs_loaded, programs_linked, surface_views;
 };
 FrameEvents g_fev;
@@ -834,6 +834,9 @@ struct AsyncJob {
     std::vector<uint8_t> src, rgba;
     uint32_t w = 0, h = 0;
     std::chrono::steady_clock::time_point queued;
+    // The worker reads the ETC2 cache file here first (a cache hit then
+    // needs no decode); the BC source is kept as the fallback.
+    dcgxm::Etc2Blocks etc2;
 };
 struct AsyncTex {
     std::mutex m;
@@ -858,10 +861,15 @@ void async_worker() {
             j = std::move(g_async.todo.front());
             g_async.todo.pop_front();
         }
-        dcgxm::async_decode(j->tex, j->src.data(), j->rgba, j->w, j->h);
-        dcgxm::capture_etc2_source(j->tex, j->hash, j->rgba.data());
-        j->src.clear();
-        j->src.shrink_to_fit();
+        if (dcgxm::etc2_load(j->tex, j->hash, j->etc2)) {
+            j->w = j->etc2.width;
+            j->h = j->etc2.height;
+        } else {
+            dcgxm::async_decode(j->tex, j->src.data(), j->rgba, j->w, j->h);
+            dcgxm::capture_etc2_source(j->tex, j->hash, j->rgba.data());
+            j->src.clear();
+            j->src.shrink_to_fit();
+        }
         std::lock_guard<std::mutex> l(g_async.m);
         g_async.done.push_back(std::move(j));
     }
@@ -1110,8 +1118,14 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
         static const uint32_t async_min = std::getenv("DCRT_ASYNC_TEX_MIN")
             ? static_cast<uint32_t>(std::strtoul(std::getenv("DCRT_ASYNC_TEX_MIN"), nullptr, 10)) : 1024u;
         uint32_t src_bytes = 0;
+        // Textures that go to the background worker have their ETC2 cache
+        // file read there too: reading 5-9 cache files on this thread in one
+        // frame cost 50-100 ms on the R36S. DCRT_ASYNC_ETC2=0 reads them here.
+        static const bool async_etc2 = !std::getenv("DCRT_ASYNC_ETC2") || env_flag("DCRT_ASYNC_ETC2");
+        const bool to_worker = changed && g_async_tex && dcgxm::async_candidate(t, src_bytes, async_min) &&
+            src_bytes <= e.size;
         bool cached = false;
-        if (changed) {
+        if (changed && !(to_worker && async_etc2)) {
             ProfTimer pt(PROF_TEX_UPLOAD);
             cached = dcgxm::try_etc2_texture(t, h);
         }
@@ -1119,7 +1133,7 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
             g_fev.tex_etc2++;
             e.hash = h;
             e.ok = true;
-        } else if (changed && g_async_tex && dcgxm::async_candidate(t, src_bytes, async_min) && src_bytes <= e.size) {
+        } else if (to_worker) {
             ProfTimer pt(PROF_TEX_UPLOAD);
             e.hash = h;
             if (upload) {
@@ -1204,7 +1218,18 @@ void async_collect() {
             continue;
         }
         glBindTexture(GL_TEXTURE_2D, e.texture);
-        dcgxm::async_upload(j->rgba.data(), j->w, j->h);
+        bool done = false;
+        if (!j->etc2.blocks.empty()) {
+            const auto t0 = std::chrono::steady_clock::now();
+            done = dcgxm::etc2_upload(j->etc2);
+            dcgxm::g_etc2_gl_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (done)
+                g_fev.tex_etc2_bg++;
+            else if (!j->src.empty()) // the driver refused the blocks: decode after all
+                dcgxm::async_decode(j->tex, j->src.data(), j->rgba, j->w, j->h);
+        }
+        if (!done && !j->rgba.empty())
+            dcgxm::async_upload(j->rgba.data(), j->w, j->h);
         g_async.finished++;
         g_fev.tex_async_landed++;
         g_async.wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - j->queued).count();
@@ -3808,6 +3833,7 @@ const double hitch_min_ms = [] {
 }();
 double ema_ms;
 uint64_t last_tex, last_shader;
+double last_etc2_read, last_etc2_gl;
 uint32_t hitches, hitch_cause[CAUSE_COUNT], m_hitches, m_hitch_lines;
 double hitch_ms_total;
 // delay calls this run (see dcrt_delay_stats)
@@ -3903,6 +3929,9 @@ void frame(uint64_t prep, uint64_t present, uint64_t tex, uint64_t shader) {
     last_shader = shader;
     const FrameEvents ev = g_fev;
     g_fev = FrameEvents{};
+    const double etc2_read = dcgxm::g_etc2_read_ms - last_etc2_read, etc2_gl = dcgxm::g_etc2_gl_ms - last_etc2_gl;
+    last_etc2_read = dcgxm::g_etc2_read_ms;
+    last_etc2_gl = dcgxm::g_etc2_gl_ms;
     if (!started) {
         started = true;
         t0 = last = win_t0 = min_t0 = now;
@@ -3933,11 +3962,12 @@ void frame(uint64_t prep, uint64_t present, uint64_t tex, uint64_t shader) {
             m_hitch_lines++;
             std::fprintf(stderr,
                 "[dcrt] hitch %.0f ms (usual %.0f) at frame %u, mostly %s: textures %.1f ms (%u uploaded,"
-                " %u from ETC2 cache, %u sent to background, %u landed), shaders %.1f ms (%u translated,"
+                " %u from ETC2 cache: read %.1f + upload %.1f ms, %u sent to background, %u landed, %u of them"
+                " from ETC2), shaders %.1f ms (%u translated,"
                 " %u loaded, %u linked), other draw prep %.1f, present/GPU wait %.1f, game %.1f ms;"
                 " %u surface views made\n",
-                ms, ema_ms, g_frame, cause_name[cause], tex_ms, ev.tex_uploads, ev.tex_etc2, ev.tex_async_queued,
-                ev.tex_async_landed, sh_ms, ev.glsl_translated, ev.programs_loaded, ev.programs_linked,
+                ms, ema_ms, g_frame, cause_name[cause], tex_ms, ev.tex_uploads, ev.tex_etc2, etc2_read, etc2_gl,
+                ev.tex_async_queued, ev.tex_async_landed, ev.tex_etc2_bg, sh_ms, ev.glsl_translated, ev.programs_loaded, ev.programs_linked,
                 part[CAUSE_PREP], gpu_ms, part[CAUSE_GAME], ev.surface_views);
         }
     }
