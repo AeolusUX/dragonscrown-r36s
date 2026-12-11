@@ -864,6 +864,8 @@ void async_worker() {
         if (dcgxm::etc2_load(j->tex, j->hash, j->etc2)) {
             j->w = j->etc2.width;
             j->h = j->etc2.height;
+        } else if (j->src.empty()) {
+            dcgxm::etc2_forget(j->tex, j->hash); // listed but unreadable: copy the source next time
         } else {
             dcgxm::async_decode(j->tex, j->src.data(), j->rgba, j->w, j->h);
             dcgxm::capture_etc2_source(j->tex, j->hash, j->rgba.data());
@@ -1149,7 +1151,10 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
             j->key = key;
             j->tex = t;
             j->hash = h;
-            j->src.assign(gptr<const uint8_t>(address), gptr<const uint8_t>(address) + src_bytes);
+            // With a cache file for it the worker needs no copy of the BC
+            // source (copying and queuing 3-7 big textures took ~25 ms here).
+            if (!(async_etc2 && dcgxm::etc2_cached(t, h) == 1))
+                j->src.assign(gptr<const uint8_t>(address), gptr<const uint8_t>(address) + src_bytes);
             j->queued = std::chrono::steady_clock::now();
             e.async_pending = true;
             std::lock_guard<std::mutex> l(g_async.m);
@@ -1225,11 +1230,24 @@ void async_collect() {
             dcgxm::g_etc2_gl_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             if (done)
                 g_fev.tex_etc2_bg++;
-            else if (!j->src.empty()) // the driver refused the blocks: decode after all
-                dcgxm::async_decode(j->tex, j->src.data(), j->rgba, j->w, j->h);
+            else {
+                dcgxm::etc2_forget(j->tex, j->hash);
+                if (!j->src.empty()) // the driver refused the blocks: decode after all
+                    dcgxm::async_decode(j->tex, j->src.data(), j->rgba, j->w, j->h);
+            }
         }
-        if (!done && !j->rgba.empty())
+        if (!done && !j->rgba.empty()) {
             dcgxm::async_upload(j->rgba.data(), j->w, j->h);
+            done = true;
+        }
+        if (!done) {
+            // Nothing to show (cache file gone, no source copy): look at it
+            // afresh on its next use, which copies the source.
+            e.hash = 0;
+            e.checked_frame = ~0u;
+            g_async.discarded++;
+            continue;
+        }
         g_async.finished++;
         g_fev.tex_async_landed++;
         g_async.wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - j->queued).count();

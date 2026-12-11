@@ -38,6 +38,11 @@ struct Etc2Blocks {
 };
 bool etc2_load(const SceGxmTexture &texture, uint64_t source_hash, Etc2Blocks &out);
 bool etc2_upload(const Etc2Blocks &in);
+// Whether the cache holds a file for this texture, from a listing of the
+// cache folder made once on a background thread: 1 yes, 0 no, -1 not known
+// yet. etc2_forget drops a file that failed to load or upload.
+int etc2_cached(const SceGxmTexture &texture, uint64_t source_hash);
+void etc2_forget(const SceGxmTexture &texture, uint64_t source_hash);
 // Milliseconds ETC2 cache work took on the GL thread (reads and uploads),
 // running totals for the perf recorder.
 extern double g_etc2_read_ms, g_etc2_gl_ms;
