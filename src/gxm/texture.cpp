@@ -606,6 +606,60 @@ bool etc2_upload(const Etc2Blocks &in) {
     return true;
 }
 
+namespace {
+struct Etc2Index {
+    std::mutex m;
+    std::unordered_set<std::string> names;
+    std::atomic<bool> ready{false};
+    Etc2Index(const char *dir) {
+        std::thread([this, d = std::string(dir)] {
+            lower_thread_priority();
+            std::unordered_set<std::string> found;
+            std::error_code ec;
+            for (std::filesystem::directory_iterator it(d, ec), end; !ec && it != end; it.increment(ec))
+                found.insert(it->path().filename().string());
+            {
+                std::lock_guard l(m);
+                names.swap(found);
+            }
+            ready = true;
+            if (trace_etc2())
+                std::fprintf(stderr, "[dcrt] ETC2 cache listing: %zu files\n", names.size());
+        }).detach();
+    }
+};
+Etc2Index *etc2_index() {
+    static const char *const dir = std::getenv("DCRT_ETC2_CACHE");
+    if (!dir || !*dir)
+        return nullptr;
+    static auto *index = new Etc2Index(dir); // lives until exit
+    return index;
+}
+std::string etc2_name(const Etc2Slot &slot) {
+    return std::filesystem::path(slot.path("", ".etc2")).filename().string();
+}
+} // namespace
+
+int etc2_cached(const SceGxmTexture &t, uint64_t hash) {
+    Etc2Index *index = etc2_index();
+    Etc2Slot slot{};
+    if (!index || !etc2_slot(t, hash, slot))
+        return 0;
+    if (!index->ready)
+        return -1;
+    std::lock_guard l(index->m);
+    return index->names.count(etc2_name(slot)) ? 1 : 0;
+}
+
+void etc2_forget(const SceGxmTexture &t, uint64_t hash) {
+    Etc2Index *index = etc2_index();
+    Etc2Slot slot{};
+    if (!index || !index->ready || !etc2_slot(t, hash, slot))
+        return;
+    std::lock_guard l(index->m);
+    index->names.erase(etc2_name(slot));
+}
+
 bool try_etc2_texture(const SceGxmTexture &t, uint64_t hash) {
     using clk = std::chrono::steady_clock;
     const auto t0 = clk::now();
