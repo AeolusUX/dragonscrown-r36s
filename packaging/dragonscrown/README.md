@@ -40,12 +40,13 @@ There is no touch screen, so touch controls are not available.
 
 Before the first launch, the port builds a texture cache from your game files, which takes about a minute. After your first session it may also take a little longer to return to Ports while it prepares textures it saw during play.
 
-`settings.txt` in the port folder is made on the first launch.
+`settings.txt` in the port folder is made on the first launch. It starts with a comment that lists every setting.
 
 - `performance=1` (default): renders at a lower resolution for more speed.
 - `performance=0`: sharper picture, slower.
 - `language=korean`: Korean text on the Asian release (PCSH00050), which otherwise shows Traditional Chinese. The US release has English text only.
 - `audio_buffer=2048` (or 4096): a bigger sound buffer, if the sound crackles.
+- `background_textures=1`: every texture in the texture cache loads in the background, not only the big ones. Fewer short stutters when a new scene starts, but a sprite can show up a moment late. The default is 0.
 
 For bug reports: `egl_check=1` tests the GPU libraries before the window opens, `trace_input=1` logs every button press, and `audio_dump=1` records the first 5 minutes of sound to `audio.wav`.
 
