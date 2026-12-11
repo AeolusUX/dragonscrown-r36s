@@ -479,10 +479,29 @@ static int hle_sceKernelDeleteThread(SceUID uid)
 static SceUID hle_sceKernelGetThreadId(void) { return t_self; }
 static int hle_ok(void) { return SCE_OK; }
 
+/* Delay calls, counted for the perf recorder (dcrt_delay_stats): a game
+ * frame limiter that spins on sceKernelDelayThread(0) keeps a whole core busy
+ * (another Vita port measured millions of such calls a second). */
+static volatile uint32_t g_delay_zero, g_delay_short, g_delay_long;
+
 static int hle_sceKernelDelayThread(uint32_t us)
 {
+    if (!us)
+        __atomic_fetch_add(&g_delay_zero, 1, __ATOMIC_RELAXED);
+    else if (us < 1000)
+        __atomic_fetch_add(&g_delay_short, 1, __ATOMIC_RELAXED);
+    else
+        __atomic_fetch_add(&g_delay_long, 1, __ATOMIC_RELAXED);
     usleep(us ? us : 1);
     return SCE_OK;
+}
+
+/* Delay calls since the last call: zero, under 1 ms, and 1 ms or more. */
+void dcrt_delay_stats(uint32_t *zero, uint32_t *short_us, uint32_t *long_us)
+{
+    *zero = __atomic_exchange_n(&g_delay_zero, 0, __ATOMIC_RELAXED);
+    *short_us = __atomic_exchange_n(&g_delay_short, 0, __ATOMIC_RELAXED);
+    *long_us = __atomic_exchange_n(&g_delay_long, 0, __ATOMIC_RELAXED);
 }
 
 static uint64_t hle_sceKernelGetProcessTimeWide(void)

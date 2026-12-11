@@ -22,6 +22,11 @@ uint32_t texture_source_size(const SceGxmTexture &texture);
 // format cannot be shown (the texture is then left as is).
 bool upload_texture(const SceGxmTexture &texture, uint64_t source_hash);
 
+// Lowers the calling thread's CPU priority (nice DCRT_BG_NICE, default 10;
+// 0 leaves it). For background work the frame does not wait on, so the game
+// and draw threads win on 4 slow cores. Threads it starts inherit it.
+void lower_thread_priority();
+
 // Optional OCRT-style prepared cache. No encoding happens in the runtime.
 bool try_etc2_texture(const SceGxmTexture &texture, uint64_t source_hash);
 void capture_etc2_source(const SceGxmTexture &texture, uint64_t source_hash, const uint8_t *rgba);
