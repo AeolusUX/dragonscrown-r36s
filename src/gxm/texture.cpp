@@ -9,6 +9,7 @@
 #include "../video.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <condition_variable>
@@ -563,37 +564,60 @@ bool read_etc2(const std::string &path, const Etc2Slot &slot, Etc2Header &header
 
 } // namespace
 
-bool try_etc2_texture(const SceGxmTexture &t, uint64_t hash) {
+double g_etc2_read_ms, g_etc2_gl_ms;
+
+bool etc2_load(const SceGxmTexture &t, uint64_t hash, Etc2Blocks &out) {
     static const char *const dir = std::getenv("DCRT_ETC2_CACHE");
     Etc2Slot slot{};
     if (!dir || !*dir || !etc2_slot(t, hash, slot))
         return false;
-
     const auto path = slot.path(dir, ".etc2");
     Etc2Header header{};
-    std::vector<uint8_t> blocks;
-    static uint64_t hits, misses, rejections;
-    if (!read_etc2(path, slot, header, blocks)) {
+    static std::atomic<uint64_t> misses;
+    if (!read_etc2(path, slot, header, out.blocks)) {
         if (trace_etc2())
             std::fprintf(stderr, "[dcrt] ETC2 cache miss %llu: %s\n", (unsigned long long)++misses, path.c_str());
+        out.blocks.clear();
         return false;
     }
+    out.format = header.format;
+    out.width = slot.width;
+    out.height = slot.height;
+    return true;
+}
+
+bool etc2_upload(const Etc2Blocks &in) {
+    static uint64_t hits, rejections;
     while (glGetError() != GL_NO_ERROR) {}
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    glCompressedTexImage2D(GL_TEXTURE_2D, 0, header.format, slot.width, slot.height, 0,
-        static_cast<GLsizei>(blocks.size()), blocks.data());
+    glCompressedTexImage2D(GL_TEXTURE_2D, 0, in.format, in.width, in.height, 0,
+        static_cast<GLsizei>(in.blocks.size()), in.blocks.data());
     if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
         if (trace_etc2())
-            std::fprintf(stderr, "[dcrt] ETC2 upload rejected %llu: %#x %s\n",
-                (unsigned long long)++rejections, error, path.c_str());
+            std::fprintf(stderr, "[dcrt] ETC2 upload rejected %llu: %#x %ux%u\n",
+                (unsigned long long)++rejections, error, in.width, in.height);
         return false;
     }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
     if (trace_etc2())
-        std::fprintf(stderr, "[dcrt] ETC2 cache hit %llu: %zu bytes format %#x %s\n",
-            (unsigned long long)++hits, blocks.size(), header.format, path.c_str());
+        std::fprintf(stderr, "[dcrt] ETC2 cache hit %llu: %zu bytes format %#x %ux%u\n",
+            (unsigned long long)++hits, in.blocks.size(), in.format, in.width, in.height);
     return true;
+}
+
+bool try_etc2_texture(const SceGxmTexture &t, uint64_t hash) {
+    using clk = std::chrono::steady_clock;
+    const auto t0 = clk::now();
+    Etc2Blocks b;
+    const bool loaded = etc2_load(t, hash, b);
+    const auto t1 = clk::now();
+    g_etc2_read_ms += std::chrono::duration<double, std::milli>(t1 - t0).count();
+    if (!loaded)
+        return false;
+    const bool ok = etc2_upload(b);
+    g_etc2_gl_ms += std::chrono::duration<double, std::milli>(clk::now() - t1).count();
+    return ok;
 }
 
 void capture_etc2_source(const SceGxmTexture &t, uint64_t hash, const uint8_t *rgba) {

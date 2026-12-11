@@ -29,6 +29,18 @@ void lower_thread_priority();
 
 // Optional OCRT-style prepared cache. No encoding happens in the runtime.
 bool try_etc2_texture(const SceGxmTexture &texture, uint64_t source_hash);
+// The same in two steps, so the file read can run off the GL thread:
+// etc2_load reads and checks the cache file (any thread), etc2_upload puts
+// the blocks into the bound 2D texture (GL thread).
+struct Etc2Blocks {
+    uint32_t format = 0, width = 0, height = 0;
+    std::vector<uint8_t> blocks;
+};
+bool etc2_load(const SceGxmTexture &texture, uint64_t source_hash, Etc2Blocks &out);
+bool etc2_upload(const Etc2Blocks &in);
+// Milliseconds ETC2 cache work took on the GL thread (reads and uploads),
+// running totals for the perf recorder.
+extern double g_etc2_read_ms, g_etc2_gl_ms;
 void capture_etc2_source(const SceGxmTexture &texture, uint64_t source_hash, const uint8_t *rgba);
 
 // Background decoding of big BC1-3 textures (see gxm.cpp): whether one
