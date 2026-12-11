@@ -1125,8 +1125,18 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
         // file read there too: reading 5-9 cache files on this thread in one
         // frame cost 50-100 ms on the R36S. DCRT_ASYNC_ETC2=0 reads them here.
         static const bool async_etc2 = !std::getenv("DCRT_ASYNC_ETC2") || env_flag("DCRT_ASYNC_ETC2");
-        const bool to_worker = changed && g_async_tex && dcgxm::async_candidate(t, src_bytes, async_min) &&
+        // settings.txt background_textures=1 (DCRT_ASYNC_ETC2_ALL=1): every
+        // texture with a cache file goes to the worker, whatever its size.
+        // Cache reads of 5-9 small files when a scene starts then leave this
+        // thread, but such a texture shows a frame or two late.
+        static const bool async_etc2_all = async_etc2 && env_flag("DCRT_ASYNC_ETC2_ALL");
+        bool to_worker = changed && g_async_tex && dcgxm::async_candidate(t, src_bytes, async_min) &&
             src_bytes <= e.size;
+        if (!to_worker && changed && g_async_tex && async_etc2_all && target == GL_TEXTURE_2D &&
+            dcgxm::etc2_cached(t, h) == 1) {
+            to_worker = true;
+            src_bytes = 0; // no BC source copy: on a failed load it is looked at again (see async_collect)
+        }
         bool cached = false;
         if (changed && !(to_worker && async_etc2)) {
             ProfTimer pt(PROF_TEX_UPLOAD);
@@ -1154,7 +1164,7 @@ void bind_texture(GLuint unit, const SceGxmTexture &t, const Surface *current_ta
             j->hash = h;
             // With a cache file for it the worker needs no copy of the BC
             // source (copying and queuing 3-7 big textures took ~25 ms here).
-            if (!(async_etc2 && dcgxm::etc2_cached(t, h) == 1))
+            if (src_bytes && !(async_etc2 && dcgxm::etc2_cached(t, h) == 1))
                 j->src.assign(gptr<const uint8_t>(address), gptr<const uint8_t>(address) + src_bytes);
             j->queued = std::chrono::steady_clock::now();
             e.async_pending = true;
