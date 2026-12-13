@@ -64,15 +64,17 @@ int main(int argc, char **argv) {
     const char *cext = p_eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
     PFNEGLGETPLATFORMDISPLAYEXTPROC gpd = (PFNEGLGETPLATFORMDISPLAYEXTPROC)p_eglGetProcAddress("eglGetPlatformDisplayEXT");
     const char *how = "default";
-    if (cext && strstr(cext, "EGL_MESA_platform_surfaceless") && gpd && !getenv("BENCH_NO_SURFACELESS")) {
+    if (!getenv("BENCH_GBM")) { dpy = p_eglGetDisplay(EGL_DEFAULT_DISPLAY); how = "default";
+        EGLint a, b; if (dpy != EGL_NO_DISPLAY && !p_eglInitialize(dpy, &a, &b)) dpy = EGL_NO_DISPLAY; }
+    if (dpy == EGL_NO_DISPLAY && cext && strstr(cext, "EGL_MESA_platform_surfaceless") && gpd && !getenv("BENCH_NO_SURFACELESS")) {
         dpy = gpd(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL); how = "surfaceless";
     }
     if (dpy == EGL_NO_DISPLAY && cext && strstr(cext, "EGL_KHR_platform_gbm") && gpd) {
         void *hgbm = dlopen("libgbm.so.1", RTLD_NOW);
         if (hgbm) {
             void *(*cdev)(int) = (void *(*)(int))dlsym(hgbm, "gbm_create_device");
-            const char *nodes[] = { "/dev/dri/renderD128", "/dev/dri/card0" };
-            for (int i = 0; i < 2 && dpy == EGL_NO_DISPLAY; i++) {
+            const char *nodes[] = { "/dev/dri/card0" }; /* renderD128 crashes the 4.4 Rockchip kernel (DRM_IOCTL_SET_VERSION) */
+            for (int i = 0; i < 1 && dpy == EGL_NO_DISPLAY; i++) {
                 FILE *f = fopen(nodes[i], "r+"); if (!f) continue;
                 void *g = cdev ? cdev(fileno(f)) : NULL;
                 if (g) { dpy = gpd(EGL_PLATFORM_GBM_KHR, g, NULL); how = nodes[i]; }
