@@ -138,19 +138,31 @@ int main(int argc, char **argv) {
     Vtx *verts = malloc(qpd * 4 * sizeof(Vtx));
     for (int a = 0; a < 3; a++) p_glEnableVertexAttribArray(a);
     float uni[NUNI * 4];
+    /* Default: like dcrt, every draw gets its own buffer object from a pool
+     * (reused after 4 frames), filled with one glBufferData. BENCH_ORPHAN=1:
+     * one shared buffer updated with glBufferSubData per draw (slow on Mali). */
+    int orphan = getenv("BENCH_ORPHAN") != NULL;
+    GLuint *pool = malloc(sizeof(GLuint) * 4 * c.draws);
+    p_glGenBuffers(4 * c.draws, pool);
 
     int total = c.warmup + c.frames;
     double *cpu = malloc(sizeof(double) * total), *tot = malloc(sizeof(double) * total);
     for (int f = 0; f < total; f++) {
         double t0 = now_ms();
         p_glClearColor(0.1f, 0.1f, 0.2f, 1.f); p_glClear(GL_COLOR_BUFFER_BIT);
-        p_glBufferData(GL_ARRAY_BUFFER, vbsize, NULL, GL_STREAM_DRAW); /* orphan */
+        if (orphan) { p_glBindBuffer(GL_ARRAY_BUFFER, vb); p_glBufferData(GL_ARRAY_BUFFER, vbsize, NULL, GL_STREAM_DRAW); }
         int qleft = QUADS_PER_FRAME;
         for (int d = 0; d < c.draws && qleft > 0; d++) {
             int nq = qleft < qpd ? qleft : qpd; qleft -= nq;
             fill_quads(verts, nq, d, f);
-            size_t off = (size_t)d * qpd * 4 * sizeof(Vtx);
-            p_glBufferSubData(GL_ARRAY_BUFFER, off, nq * 4 * sizeof(Vtx), verts);
+            size_t off = 0;
+            if (orphan) {
+                off = (size_t)d * qpd * 4 * sizeof(Vtx);
+                p_glBufferSubData(GL_ARRAY_BUFFER, off, nq * 4 * sizeof(Vtx), verts);
+            } else {
+                p_glBindBuffer(GL_ARRAY_BUFFER, pool[(f % 4) * c.draws + d]);
+                p_glBufferData(GL_ARRAY_BUFFER, nq * 4 * sizeof(Vtx), verts, GL_STREAM_DRAW);
+            }
             p_glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vtx), (void *)(off));
             p_glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vtx), (void *)(off + 8));
             p_glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vtx), (void *)(off + 16));
@@ -168,6 +180,6 @@ int main(int argc, char **argv) {
         if (f >= c.warmup) { cpu[f - c.warmup] = t1 - t0; tot[f - c.warmup] = t2 - t0; }
     }
     GLenum e = p_glGetError(); if (e) fprintf(stderr, "GL error 0x%x\n", e);
-    report("gles2", &c, cpu, tot, c.frames);
+    report(orphan ? "gles2-orphan" : "gles2", &c, cpu, tot, c.frames);
     return 0;
 }
