@@ -13,5 +13,7 @@ int adhoc_netcheck_init(const void *param);
 int adhoc_netcheck_ok(void);
 /* The Linux fd behind a game socket id, or -1; *vport gets its bound vport. */
 int adhoc_socket_fd(int id, uint16_t *vport);
+/* The UDP port used for a game port (ports below 1024 move up). */
+uint16_t adhoc_real_port(uint16_t vita_port);
 
 #endif

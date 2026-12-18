@@ -308,6 +308,43 @@ static int poke(uint32_t addr, const uint8_t *bytes, size_t n)
     return 0;
 }
 
+/* DCRT_NET_UNLOCK=1 (settings.txt adhoc_unlock=1) opens the network (ad hoc)
+ * options before the story allows them. The game hides "Begin ad hoc" and the other
+ * network rows until the story progress byte (+0x6f of the story state)
+ * reaches 45, after the first nine stages. Three small tests of that byte
+ * against 45 sit side by side (>= in PCSE00019 1.00 at 0x81315cd2 and in
+ * 1.09 at 0x8137e6a2, the third of the three); every network menu asks the
+ * third. It is made to return 1. The save and the story are not changed:
+ * without the switch the game is as before. */
+static void net_unlock(uint32_t base, uint32_t size)
+{
+    const char *v = getenv("DCRT_NET_UNLOCK");
+    if (!v || strcmp(v, "1"))
+        return;
+    static const uint8_t pat[42] = {
+        0x90, 0xf8, 0x6f, 0x10, 0x00, 0x20, 0x2d, 0x29, 0x00, 0xda, 0x01, 0x20, 0x70, 0x47,
+        0x90, 0xf8, 0x6f, 0x10, 0x00, 0x20, 0x2d, 0x29, 0x00, 0xdb, 0x01, 0x20, 0x70, 0x47,
+        0x90, 0xf8, 0x6f, 0x10, 0x00, 0x20, 0x2d, 0x29, 0x00, 0xdb, 0x01, 0x20, 0x70, 0x47,
+    };
+    const uint8_t *p = (const uint8_t *)(uintptr_t)base, *hit = NULL;
+    for (uint32_t i = 0; i + sizeof(pat) <= size; i += 2) {
+        if (p[i] == pat[0] && !memcmp(p + i, pat, sizeof(pat))) {
+            if (hit) {
+                fprintf(stderr, "[dcrt] net unlock: check found twice, left as is\n");
+                return;
+            }
+            hit = p + i;
+        }
+    }
+    static const uint8_t yes[4] = {0x01, 0x20, 0x70, 0x47}; /* movs r0,#1; bx lr */
+    if (!hit || poke((uint32_t)(uintptr_t)(hit + 28), yes, sizeof(yes))) {
+        fprintf(stderr, "[dcrt] net unlock: check not found, left as is\n");
+        return;
+    }
+    fprintf(stderr, "[dcrt] net unlock: network play forced on (check at 0x%08x)\n",
+            (uint32_t)(uintptr_t)(hit + 28));
+}
+
 /* Hides Upload Save Data, the second title menu row (PSN cross-save, which
  * can't work here). The menu adds its rows one by one at startup and the
  * list takes its row count from them, so the cursor follows. The tables
@@ -399,6 +436,7 @@ void guest_patch_install(uint32_t base, uint32_t size)
     /* Only in the game itself: another executable (the synthetic test,
      * another build) may not even map these addresses. */
     g_sites = NULL;
+    net_unlock(base, size);
     for (unsigned i = 0; i < sizeof(k_sites) / sizeof(k_sites[0]) && !g_sites; i++) {
         const MenuSites *t = &k_sites[i];
         if (t->upload_bl < base || (uint64_t)t->help_tab + 12 > (uint64_t)base + size)

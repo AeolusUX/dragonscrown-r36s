@@ -40,6 +40,8 @@ extern const HleNamed hle_net_table[];
 extern const unsigned hle_net_count;
 extern const HleNamed hle_adhoc_table[];
 extern const unsigned hle_adhoc_count;
+extern const HleNamed hle_rudp_table[];
+extern const unsigned hle_rudp_count;
 
 void hle_register_all(void);
 

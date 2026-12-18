@@ -75,6 +75,8 @@ static uint16_t real_port(uint16_t vita_port)
     return vita_port < 1024 ? (uint16_t)(vita_port + port_offset()) : vita_port;
 }
 
+uint16_t adhoc_real_port(uint16_t vita_port) { return real_port(vita_port); }
+
 int adhoc_enabled(void)
 {
     static int on = -1;

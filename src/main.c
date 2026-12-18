@@ -324,6 +324,8 @@ static const char settings_help[] =
     "#                        sprite can show up a frame or two late\n"
     "# language=korean        Korean text on the Asian release (PCSH00050)\n"
     "# audio_buffer=2048      bigger sound buffer if the sound crackles (or 4096)\n"
+    "# adhoc_unlock=1         local wireless co-op from the start of the story (normally\n"
+    "#                        it opens after the first nine stages); the save is not changed\n"
     "#\n"
     "# For bug reports: egl_check=1, trace_input=1, audio_dump=1 (see README.md)\n";
 
@@ -363,7 +365,7 @@ static void load_settings(void)
         char line[256];
         int has_help = 0;
         while (fgets(line, sizeof line, f))
-            if (strstr(line, "background_textures=1  every texture"))
+            if (strstr(line, "adhoc_unlock=1         local wireless co-op"))
                 has_help = 1;
         rewind(f);
         if (!has_help) {
@@ -378,6 +380,7 @@ static void load_settings(void)
         {"performance", "DCRT_PERFORMANCE"}, {"egl_check", "DCRT_EGL_CHECK"},
         {"language", "DCRT_LANG"},           {"trace_input", "DCRT_TRACE_INPUT"},
         {"audio_buffer", "DCRT_AUDIO_SAMPLES"}, {"background_textures", "DCRT_ASYNC_ETC2_ALL"},
+        {"adhoc_unlock", "DCRT_NET_UNLOCK"},
     };
     char line[256];
     while (fgets(line, sizeof line, f)) {

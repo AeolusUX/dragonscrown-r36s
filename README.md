@@ -134,6 +134,22 @@ the same folder names and layout.
   Chinese to Korean text; the US release has English only.
   `audio_buffer=2048` (or 4096) sets a bigger sound buffer if the sound
   crackles.
+  `adhoc_unlock=1` opens local co-op from the start of the story (see
+  *Local co-op* below).
+
+### Local co-op (ad hoc)
+
+Two or more handhelds running this port can play together over Wi-Fi, like
+the Vita's ad hoc play. They must be on the same Wi-Fi network (a home
+router or a phone hotspot); nothing goes over the internet.
+
+- The game opens network play after the first nine stages. To have it from
+  the start of the story, put `adhoc_unlock=1` in `settings.txt` on every
+  handheld. This only shows the network options early; the save and the
+  story are not changed.
+- When you leave town, the Network Menu offers **Begin ad hoc**. One player
+  hosts and waits; the others then search and join that room.
+- All players need the same game release and version.
 
 ### Save backups
 
@@ -207,7 +223,8 @@ stages, with saves. Tested on dArkOS, dArkOS4Clone, Knulli and muOS.
 - [ ] Speed: busy fights run below the Vita's own frame rate. Cutting the
       renderer's own per-draw cost is in progress.
 - [ ] Wider testing on more chips and firmwares.
-- [ ] Multiplayer (ad hoc over Wi-Fi): in progress, not usable yet.
+- [x] Local co-op (ad hoc) over Wi-Fi between handhelds, with an option to
+      open it from the start of the story.
 - [ ] Touch controls are not available (no touch screen).
 
 ### About the frame rate
@@ -312,7 +329,7 @@ Zhuyin input (`tests/ime_test.c`): `ctest --test-dir build -R 'savemgr|ime'`.
 5. Ports-menu package that uses PortMaster's launcher (done; releases
    on the Releases page)
 6. Device tuning: gameplay speed, more firmwares (in progress)
-7. Multiplayer over ad hoc Wi-Fi (in progress)
+7. Local co-op over ad hoc Wi-Fi (done)
 
 ## Related tools
 
