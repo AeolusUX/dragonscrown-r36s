@@ -4,6 +4,7 @@
  * FILE-based calls and Dinkumware internals get small wrappers.
  */
 #define _GNU_SOURCE
+#include <errno.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -11,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/auxv.h>
 
 #include "hle.h"
 
@@ -56,6 +58,21 @@ static int hle_fprintf(void *stream, const char *fmt, ...)
     int n = vfprintf(stderr, fmt, ap);
     va_end(ap);
     return n;
+}
+
+static FILE *hle_fopen(const char *path, const char *mode)
+{
+    char host[1024];
+    if (hle_map_path(path, host, sizeof(host))) {
+        errno = ENOENT;
+        return NULL;
+    }
+    return fopen(host, mode);
+}
+
+static int hle_vfprintf(void *stream, const char *fmt, va_list args)
+{
+    return vfprintf(stderr, fmt, args);
 }
 
 static void hle_abort(void)
@@ -125,20 +142,50 @@ static void hle_xerror(const char *what)
 static short g_tolo[257], g_toup[257];
 static const short *g_tolotab = &g_tolo[1];
 static const short *g_touptab = &g_toup[1];
+static uint16_t g_classification[128 + 256];
+static const uint16_t *g_ctype = &g_classification[128];
 static uint8_t g_stderr_file[256];
+static uint32_t g_stack_guard;
+
+/* Dinkumware C-locale masks. The update indexes this table with signed char
+ * values, so negative byte values also have zero-filled entries. */
+enum {
+    CT_HEX = 0x001, CT_UPPER = 0x002, CT_SPACE = 0x004, CT_PUNCT = 0x008,
+    CT_LOWER = 0x010, CT_DIGIT = 0x020, CT_NEWLINE = 0x040,
+    CT_CONTROL = 0x080, CT_TAB = 0x400,
+};
 
 static void __attribute__((constructor)) init_case_tables(void)
 {
+    const void *random = (const void *)getauxval(AT_RANDOM);
+    if (random)
+        memcpy(&g_stack_guard, random, sizeof(g_stack_guard));
     g_tolo[0] = g_toup[0] = -1;
     for (int c = 0; c < 256; c++) {
         g_tolo[c + 1] = (short)(c >= 'A' && c <= 'Z' ? c + 32 : c);
         g_toup[c + 1] = (short)(c >= 'a' && c <= 'z' ? c - 32 : c);
+        uint16_t mask = 0;
+        if (c >= '0' && c <= '9')
+            mask = CT_DIGIT | CT_HEX;
+        else if (c >= 'A' && c <= 'Z')
+            mask = CT_UPPER | (c <= 'F' ? CT_HEX : 0);
+        else if (c >= 'a' && c <= 'z')
+            mask = CT_LOWER | (c <= 'f' ? CT_HEX : 0);
+        else if (c == ' ')
+            mask = CT_SPACE;
+        else if (c < ' ' || c == 127)
+            mask = CT_CONTROL | (c >= '\t' && c <= '\r' ? CT_NEWLINE : 0) |
+                   (c == '\t' ? CT_TAB : 0);
+        else if (c < 127)
+            mask = CT_PUNCT;
+        g_classification[128 + c] = mask;
     }
 }
 
 const HleNamed hle_libc_table[] = {
     HLE_AS("SceLibc", "_Tolotab", &g_tolotab),
     HLE_AS("SceLibc", "_Touptab", &g_touptab),
+    HLE_AS("SceLibc", "_Ctype", &g_ctype),
     HLE_AS("SceLibc", "_Stderr", g_stderr_file),
     HLE("SceLibc", __aeabi_atexit),
     HLE_AS("SceLibc", "__cxa_atexit", hle___aeabi_atexit),
@@ -149,6 +196,12 @@ const HleNamed hle_libc_table[] = {
     HLE("SceLibc", abort),
     HLE("SceLibc", exit),
     HLE("SceLibc", fprintf),
+    HLE("SceLibc", fopen),
+    HLE("SceLibc", vfprintf),
+    HLE_AS("SceLibc", "malloc", malloc),
+    HLE_AS("SceLibc", "free", free),
+    HLE_AS("SceLibc", "fread", fread),
+    HLE_AS("SceLibc", "fclose", fclose),
     HLE("SceLibc", _Stod),
     HLE("SceLibc", _Stoul),
     HLE_AS("SceLibc", "printf", printf),
@@ -175,6 +228,9 @@ const HleNamed hle_libc_table[] = {
     HLE_AS("SceLibc", "abs", abs),                 /* PCSH00050 */
     HLE_AS("SceLibc", "strncpy", strncpy),
     HLE_AS("SceLibc", "strstr", strstr),
+    HLE_AS("SceLibKernel", "__stack_chk_guard", &g_stack_guard),
+    HLE_AS("SceLibKernel", "__stack_chk_fail", hle_abort),
+    HLE_AS("SceLibKernel", "sceClibPrintf", printf),
     HLE_AS("SceLibKernel", "sceClibMemset", memset),
     HLE("SceLibm", _FSinx),
     HLE("SceLibm", _FLog),
@@ -185,6 +241,7 @@ const HleNamed hle_libc_table[] = {
     HLE_AS("SceLibm", "ceilf", ceilf),
     HLE_AS("SceLibm", "expf", expf),
     HLE_AS("SceLibm", "fabsf", fabsf),
+    HLE_AS("SceLibm", "modf", modf),
     HLE_AS("SceLibm", "powf", powf),
     HLE_AS("SceLibm", "sqrtf", sqrtf),
     HLE("SceLibstdcxx", _Znwj),

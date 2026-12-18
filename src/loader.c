@@ -237,8 +237,8 @@ int loader_map(const VitaModule *m, LoadedModule *out, char *err,
                unsigned errlen)
 {
     memset(out, 0, sizeof(*out));
-    if (m->e_type != VITA_ET_SCE_EXEC) {
-        set_err(err, errlen, "only fixed-address executables are supported so far");
+    if (m->e_type != VITA_ET_SCE_EXEC && m->e_type != VITA_ET_SCE_RELEXEC) {
+        set_err(err, errlen, "unsupported executable type %#x", m->e_type);
         return -1;
     }
     /* Reserve one range covering every loadable segment. */

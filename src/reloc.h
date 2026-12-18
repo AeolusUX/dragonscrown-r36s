@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Vita relocation entries used by variable imports.
+ * Vita executable and variable import relocations.
  */
 #ifndef DC_RELOC_H
 #define DC_RELOC_H
@@ -7,6 +7,9 @@
 #include <stdint.h>
 
 #include "vita_elf.h"
+
+/* Relocate the parsed image at its ELF virtual addresses before reading imports. */
+int vita_reloc_executable(VitaModule *m, char *err, size_t errlen);
 
 /* Applies the reference table of one variable import: every place in the
  * loaded module that uses the variable is patched to point at symval.

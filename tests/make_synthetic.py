@@ -10,7 +10,7 @@ module_start:
     return                                   -> 21 + 100 + 100 = 221
 SceDcTest::value (NID 0x33333333) is a variable import worth 100.
 
-Writes <out>.elf (plain ELF) and <out>.self (SELF, zlib segments).
+Writes fixed-address ELF/SELF and a relocatable SELF (zlib segments).
 """
 import struct
 import sys
@@ -25,7 +25,7 @@ def arm_bl(src, dst):
     return 0xEB000000 | (off & 0xFFFFFF)
 
 
-def build():
+def build(relocatable=False):
     code = bytearray()
 
     def emit(word):
@@ -87,20 +87,36 @@ def build():
                             0, 0xFFFFFFFF, 0, 0, 0, 0))
     data = bytearray(b"\0" * 16)
 
-    # ELF: header, 2 program headers, then segments.
+    # The relocatable fixture keeps an import-table pointer and a stub
+    # pointer at zero until the executable relocations have been applied.
+    rela = b""
+    if relocatable:
+        struct.pack_into("<I", code, imp + 20, 0)
+        struct.pack_into("<I", code, ents, 0)
+        rela = struct.pack("<III", 2 << 8, libname, imp + 20)
+        rela += struct.pack("<II", 1 | (2 << 8) | ((ents & 0xFFF) << 20),
+                            (ents >> 12) | (stub0 << 10))
+
+    # ELF: header, program headers, then segments.
     phoff = 52
     seg0_off = 0x100
     seg1_off = seg0_off + len(code)
     ehdr = struct.pack("<16sHHIIIIIHHHHHH",
                        b"\x7fELF\x01\x01\x01" + b"\0" * 9,
-                       0xFE00, 40, 1, mi, phoff, 0, 0x05000000,
-                       52, 32, 2, 40, 0, 0)
+                       0xFE04 if relocatable else 0xFE00, 40, 1, mi, phoff,
+                       0, 0x05000000, 52, 32, 3 if relocatable else 2,
+                       40, 0, 0)
     ph0 = struct.pack("<8I", 1, seg0_off, BASE, 0, len(code), len(code), 5, 16)
     ph1 = struct.pack("<8I", 1, seg1_off, DATA, 0, len(data), 0x1000, 6, 16)
-    elf = bytearray(ehdr + ph0 + ph1)
+    ph = ph0 + ph1
+    if relocatable:
+        ph += struct.pack("<8I", 0x60000000, seg1_off + len(data),
+                          0, 0, len(rela), 0, 0, 16)
+    elf = bytearray(ehdr + ph)
     elf.extend(b"\0" * (seg0_off - len(elf)))
     elf.extend(code)
     elf.extend(data)
+    elf.extend(rela)
 
     # SELF wrapper with compressed, unencrypted segments.
     c0, c1 = zlib.compress(bytes(code)), zlib.compress(bytes(data))
@@ -110,10 +126,14 @@ def build():
     struct.pack_into("<Q", hdr, 0x48, 0xE0)  # phdr offset
     struct.pack_into("<Q", hdr, 0x58, 0x140) # segment info offset
     hdr[0xA0:0xA0 + 52] = ehdr
-    hdr[0xE0:0xE0 + 64] = ph0 + ph1
+    hdr[0xE0:0xE0 + len(ph)] = ph
     struct.pack_into("<QQQQ", hdr, 0x140, 0x1000, len(c0), 2, 2)
     struct.pack_into("<QQQQ", hdr, 0x160, 0x1000 + len(c0), len(c1), 2, 2)
     self_ = bytes(hdr) + c0 + c1
+    if relocatable:
+        c2 = zlib.compress(rela)
+        struct.pack_into("<QQQQ", hdr, 0x180, len(self_), len(c2), 2, 2)
+        self_ = bytes(hdr) + c0 + c1 + c2
     return bytes(elf), self_
 
 
@@ -122,6 +142,8 @@ def main():
     elf, self_ = build()
     open(out + ".elf", "wb").write(elf)
     open(out + ".self", "wb").write(self_)
+    _, rel_self = build(relocatable=True)
+    open(out + ".rel.self", "wb").write(rel_self)
 
 
 if __name__ == "__main__":

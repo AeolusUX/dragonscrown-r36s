@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "vita_elf.h"
+#include "reloc.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -36,7 +37,7 @@ const uint8_t *vita_module_ptr(const VitaModule *m, uint32_t vaddr,
 {
     for (uint32_t i = 0; i < m->num_segments; i++) {
         const VitaSegment *s = &m->segments[i];
-        if (!s->data || vaddr < s->vaddr)
+        if (s->type != VITA_PT_LOAD || !s->data || vaddr < s->vaddr)
             continue;
         uint64_t off = (uint64_t)vaddr - s->vaddr;
         if (off + len <= s->filesz)
@@ -80,9 +81,17 @@ static int parse_imports(VitaModule *m, char *err, size_t errlen)
     /* First pass: count. */
     uint32_t count = 0;
     for (uint32_t off = top; off < end;) {
+        if (end - off < 2) {
+            set_err(err, errlen, "truncated import entry at %#x", off);
+            return -1;
+        }
         uint16_t size = rd16(s0->data + off);
         if (size != 0x24 && size != 0x34) {
             set_err(err, errlen, "unknown import entry size %#x at %#x", size, off);
+            return -1;
+        }
+        if (size > end - off) {
+            set_err(err, errlen, "truncated import entry at %#x", off);
             return -1;
         }
         count++;
@@ -176,7 +185,7 @@ int vita_module_parse(const uint8_t *file, size_t size, VitaModule *out,
         set_err(err, errlen, "not a SELF or ELF file");
         return -1;
     }
-    if (elf_off + 52 > size || rd32(file + elf_off) != ELF_MAGIC) {
+    if (elf_off > size - 52 || rd32(file + elf_off) != ELF_MAGIC) {
         set_err(err, errlen, "ELF header not found");
         return -1;
     }
@@ -190,7 +199,7 @@ int vita_module_parse(const uint8_t *file, size_t size, VitaModule *out,
     uint16_t phnum = rd16(eh + 44);
     if (!is_self)
         phdr_off = rd32(eh + 28);
-    if (phdr_off + (uint64_t)phnum * 32 > size || phnum == 0) {
+    if (phdr_off > size || (uint64_t)phnum * 32 > size - phdr_off || phnum == 0) {
         set_err(err, errlen, "program headers out of range");
         return -1;
     }
@@ -209,17 +218,18 @@ int vita_module_parse(const uint8_t *file, size_t size, VitaModule *out,
         uint32_t filesz = rd32(ph + 16);
         s->memsz = rd32(ph + 20);
         s->flags = rd32(ph + 24);
-        if (s->type != 1 /* PT_LOAD */ || filesz == 0)
+        if (!filesz || (s->type != VITA_PT_LOAD &&
+            (out->e_type != VITA_ET_SCE_RELEXEC || s->type != VITA_PT_SCE_RELA)))
             continue;
         const uint8_t *src;
         uint64_t srclen;
         int compressed = 0;
         if (is_self) {
-            const uint8_t *si = file + seginfo_off + 32u * i;
-            if (seginfo_off + 32u * (i + 1u) > size) {
+            if (seginfo_off > size || 32u * (i + 1u) > size - seginfo_off) {
                 set_err(err, errlen, "segment info out of range");
                 return -1;
             }
+            const uint8_t *si = file + seginfo_off + 32u * i;
             uint64_t off = rd64(si), len = rd64(si + 8);
             compressed = rd64(si + 16) == 2;
             if (rd64(si + 24) != 2) {
@@ -227,12 +237,12 @@ int vita_module_parse(const uint8_t *file, size_t size, VitaModule *out,
                         "segment %u is encrypted; decrypt the game first", i);
                 return -2;
             }
-            src = file + off;
-            srclen = len;
-            if (off + len > size) {
+            if (off > size || len > size - off || len > UINT32_MAX) {
                 set_err(err, errlen, "segment %u out of range", i);
                 return -1;
             }
+            src = file + off;
+            srclen = len;
         } else {
             if ((uint64_t)p_offset + filesz > size) {
                 set_err(err, errlen, "segment %u out of range", i);
@@ -254,12 +264,28 @@ int vita_module_parse(const uint8_t *file, size_t size, VitaModule *out,
             memcpy(s->data, src, (size_t)srclen);
             s->filesz = (uint32_t)srclen;
         }
+        if ((s->type == VITA_PT_SCE_RELA && s->filesz != filesz) ||
+            (s->type == VITA_PT_LOAD && s->filesz > s->memsz)) {
+            set_err(err, errlen, "segment %u: invalid decoded size %#x", i, s->filesz);
+            return -1;
+        }
     }
 
     VitaSegment *s0 = &out->segments[0];
-    if (!s0->data) {
+    if (s0->type != VITA_PT_LOAD || !s0->data) {
         set_err(err, errlen, "segment 0 is empty");
         return -1;
+    }
+    if (out->e_type == VITA_ET_SCE_RELEXEC) {
+        if (vita_reloc_executable(out, err, errlen))
+            return -1;
+        for (uint32_t i = 0; i < out->num_segments; i++) {
+            VitaSegment *s = &out->segments[i];
+            if (s->type == VITA_PT_SCE_RELA) {
+                free(s->data);
+                s->data = NULL;
+            }
+        }
     }
     /* Both executable types keep the module info offset in e_entry's low
      * 30 bits; the top bits name the segment, which is 0 for game code. */

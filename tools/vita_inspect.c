@@ -33,6 +33,8 @@ int main(int argc, char **argv)
         unsigned total = 0, unnamed = 0;
         printf("# %s module=%s type=%#x start=%#x\n", argv[a], m.module_name,
                m.e_type, m.module_start);
+        if (m.num_relocations)
+            printf("applied relocations=%u\n", m.num_relocations);
         for (uint32_t i = 0; i < m.num_segments; i++)
             if (m.segments[i].data)
                 printf("segment %u vaddr=%#010x memsz=%#x flags=%#x\n", i,

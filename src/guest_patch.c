@@ -88,10 +88,27 @@ typedef struct {
     uint32_t rowvec;      /* movs r1, #6: the per-row vector */
     uint32_t state_tab;   /* row -> menu state */
     uint32_t help_tab;    /* row -> help text */
+    int help_tbb;         /* help table is TBB bytes, not TBH halfwords */
+    /* movs r1, #n choosing each row's two "chosen" animations, which sit at
+     * the row's place in the menu layout: Download 11/35, Options 12/36,
+     * Gallery 13/37. */
+    uint32_t chosen_anim[6];
+    /* The two BLs fetching the background for the cursor row (row + 3),
+     * and the function they call. */
+    uint32_t bg_bl[2], row_anim_fn;
 } MenuSites;
 static const MenuSites k_sites[] = {
-    {"PCSE00019", 0x812f839c, 0x812fa526, 0x812fa4b2, 0x812f88ba, 0x812f7888, 0x813057cc, 0x812f78be, 0x812fa32a, 0x812fa3da},
-    {"PCSH00050", 0x81348fca, 0x8134b140, 0x8134b0cc, 0x813494e8, 0x813484d2, 0x8135776a, 0x81348508, 0x8134af44, 0x8134aff4},
+    {"PCSE00019", 0x812f839c, 0x812fa526, 0x812fa4b2, 0x812f88ba, 0x812f7888, 0x813057cc, 0x812f78be, 0x812fa32a, 0x812fa3da, 0,
+     {0x812f8a10, 0x812f91c8, 0x812f870a, 0x812f87d8, 0x812f8512, 0x812f8650},
+     {0x812fa2be, 0x812fa300}, 0x812f7344},
+    {"PCSH00050", 0x81348fca, 0x8134b140, 0x8134b0cc, 0x813494e8, 0x813484d2, 0x8135776a, 0x81348508, 0x8134af44, 0x8134aff4, 0,
+     {0x8134963a, 0x81349dda, 0x81349338, 0x81349406, 0x81349140, 0x8134927e},
+     {0x8134aed2, 0x8134af1a}, 0x81347f94},
+    /* US 1.09 update (relocatable, loaded at the same base); its help
+     * table became a TBB. */
+    {"PCSE00019 1.09", 0x8135b500, 0x8135d732, 0x8135d6be, 0x8135ba42, 0x8135a9d4, 0x8136a91e, 0x8135aa0a, 0x8135d53c, 0x8135d5ec, 1,
+     {0x8135bbac, 0x8135c35a, 0x8135b890, 0x8135b964, 0x8135b686, 0x8135b7c8},
+     {0x8135d4ca, 0x8135d512}, 0x8135a4e4},
 };
 static const MenuSites *g_sites;
 /* Where the trampolines in thunk.S continue (Thumb, so odd). */
@@ -205,16 +222,22 @@ void guest_store_row_netcheck(void)
         run_detached(import_worker);
 }
 
-/* Thumb BL from site to target, as stored (two little-endian halfwords). */
-static void thumb_bl(uint32_t site, uint32_t target, uint8_t out[4])
+/* Thumb BL (or, with link 0, B.W) from site to target, as stored (two
+ * little-endian halfwords). */
+static void thumb_branch(uint32_t site, uint32_t target, uint8_t out[4], int link)
 {
     const int32_t off = (int32_t)(target - (site + 4));
     const uint32_t s = (uint32_t)off >> 31 & 1, i1 = (uint32_t)off >> 23 & 1, i2 = (uint32_t)off >> 22 & 1;
     const uint32_t j1 = !(i1 ^ s), j2 = !(i2 ^ s);
     const uint16_t hi = (uint16_t)(0xF000 | s << 10 | ((uint32_t)off >> 12 & 0x3ff));
-    const uint16_t lo = (uint16_t)(0xD000 | j1 << 13 | j2 << 11 | ((uint32_t)off >> 1 & 0x7ff));
+    const uint16_t lo = (uint16_t)((link ? 0xD000 : 0x9000) | j1 << 13 | j2 << 11 | ((uint32_t)off >> 1 & 0x7ff));
     memcpy(out, &hi, 2);
     memcpy(out + 2, &lo, 2);
+}
+
+static void thumb_bl(uint32_t site, uint32_t target, uint8_t out[4])
+{
+    thumb_branch(site, target, out, 1);
 }
 
 /* Points the BL at site (which must call `from`) at a new Thumb stub that
@@ -293,7 +316,7 @@ static int poke(uint32_t addr, const uint8_t *bytes, size_t n)
  * is changed unless all of them hold the expected bytes.
  * DCRT_HIDE_UPLOAD=0 keeps the row; DCRT_HIDE_UPLOAD=keep6 hides it but
  * leaves the row layout vector at 6 entries. */
-static void hide_upload_row(void)
+static void hide_upload_row(uint32_t base, uint32_t size)
 {
     const char *v = getenv("DCRT_HIDE_UPLOAD");
     if (v && !strcmp(v, "0"))
@@ -312,7 +335,22 @@ static void hide_upload_row(void)
         /* row -> help text: 354,355,356,357,358,360 -> 354,356,357,358,360 */
         {g_sites->help_tab, 12, {0x06, 0, 0x09, 0, 0x0c, 0, 0x0f, 0, 0x12, 0, 0x15, 0},
          {0x06, 0, 0x0c, 0, 0x0f, 0, 0x12, 0, 0x15, 0, 0x15, 0}},
+        /* the rows below the hidden one move up, and so must their
+         * "chosen" animations, else they play on the row underneath */
+        {g_sites->chosen_anim[0], 2, {11, 0x21}, {10, 0x21}},
+        {g_sites->chosen_anim[1], 2, {35, 0x21}, {34, 0x21}},
+        {g_sites->chosen_anim[2], 2, {12, 0x21}, {11, 0x21}},
+        {g_sites->chosen_anim[3], 2, {36, 0x21}, {35, 0x21}},
+        {g_sites->chosen_anim[4], 2, {13, 0x21}, {12, 0x21}},
+        {g_sites->chosen_anim[5], 2, {37, 0x21}, {36, 0x21}},
     };
+    if (g_sites->help_tbb) {
+        /* the same shift as byte offsets: 3,6,9,12,15,18 -> 3,9,12,15,18,18 */
+        static const uint8_t from[6] = {0x03, 0x06, 0x09, 0x0c, 0x0f, 0x12}, to[6] = {0x03, 0x09, 0x0c, 0x0f, 0x12, 0x12};
+        k[3].n = 6;
+        memcpy(k[3].from, from, 6);
+        memcpy(k[3].to, to, 6);
+    }
     thumb_bl(g_sites->upload_bl, g_sites->upload_call, k[0].from);
     const unsigned n = sizeof(k) / sizeof(k[0]);
     const int keep6 = v && !strcmp(v, "keep6");
@@ -321,6 +359,30 @@ static void hide_upload_row(void)
             fprintf(stderr, "[dcrt] patch %#x: unexpected code, Upload Save Data left in the menu\n", k[i].addr);
             return;
         }
+    /* The cursor row's background is animation row + 3, also laid out for
+     * six rows: from the hidden row on it must be row + 4. Each BL fetching
+     * it goes to a stub (adds r1, #3 / adds r0, r6, #0 just before it). */
+    uint8_t *page = stub_page(base, size);
+    for (unsigned i = 0; i < 2; i++) {
+        uint8_t want[8] = {0x03, 0x31, 0x30, 0x1c};
+        thumb_bl(g_sites->bg_bl[i], g_sites->row_anim_fn, want + 4);
+        if (!page || memcmp((void *)(uintptr_t)(g_sites->bg_bl[i] - 4), want, 8)) {
+            fprintf(stderr, "[dcrt] patch %#x: unexpected code, Upload Save Data left in the menu\n", g_sites->bg_bl[i]);
+            return;
+        }
+    }
+    for (unsigned i = 0; i < 2; i++) {
+        /* cmp r1, #4; blt 1f; adds r1, #1; 1: b.w row_anim_fn */
+        uint8_t *stub = page + 16 + 16 * i;
+        static const uint8_t pre[6] = {0x04, 0x29, 0x00, 0xdb, 0x01, 0x31};
+        memcpy(stub, pre, 6);
+        thumb_branch((uint32_t)(uintptr_t)(stub + 6), g_sites->row_anim_fn, stub + 6, 0);
+        __builtin___clear_cache((char *)stub, (char *)stub + 10);
+        uint8_t bl[4];
+        thumb_bl(g_sites->bg_bl[i], (uint32_t)(uintptr_t)stub, bl);
+        if (poke(g_sites->bg_bl[i], bl, 4))
+            fprintf(stderr, "[dcrt] patch %#x: could not write\n", g_sites->bg_bl[i]);
+    }
     for (unsigned i = 0; i < n; i++)
         if (!(keep6 && k[i].addr == g_sites->rowvec) && poke(k[i].addr, k[i].to, k[i].n))
             fprintf(stderr, "[dcrt] patch %#x: could not write\n", k[i].addr);
@@ -356,7 +418,7 @@ void guest_patch_install(uint32_t base, uint32_t size)
     fprintf(stderr, "[dcrt] title menu: %s layout\n", g_sites->name);
     dc_store_row_cont = (g_sites->store_row + 8) | 1;
     install_save_rows(base, size);
-    hide_upload_row();
+    hide_upload_row(base, size);
     const char *v = getenv("DCRT_STORE_ROW");
     g_store_row_mode = !v || !*v || !strcmp(v, "confirm") ? ROW_CONFIRM
                        : !strcmp(v, "now")                ? ROW_NOW

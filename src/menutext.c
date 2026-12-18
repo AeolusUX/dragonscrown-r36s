@@ -43,10 +43,12 @@
  * walk rather than rejecting the sheet. */
 static const struct {
     uint32_t size, count;
+    int lang; /* which k_edits apply: US, CT or KR below */
 } k_sheets[] = {
-    {0xbbe0u, 0x57fu}, /* SystemMsg_US.fms (PCSE00019), 48,144 bytes */
-    {0xd570u, 0x5feu}, /* SystemMsg_CT.fms (PCSH00050), 54,640 bytes */
-    {0xfe80u, 0x5feu}, /* SystemMsg_KR.fms (PCSH00050), 65,152 bytes */
+    {0xbbe0u, 0x57fu, 0}, /* SystemMsg_US.fms (PCSE00019), 48,144 bytes */
+    {0xd570u, 0x5feu, 1}, /* SystemMsg_CT.fms (PCSH00050), 54,640 bytes */
+    {0xfe80u, 0x5feu, 2}, /* SystemMsg_KR.fms (PCSH00050), 65,152 bytes */
+    {0xdf60u, 0x64bu, 0}, /* SystemMsg_US.fms (PCSE00019 1.09 update), 57,184 bytes */
 };
 #define NSHEETS (sizeof(k_sheets) / sizeof(k_sheets[0]))
 #define FMS_MAX (0xfe80u + FMS_HEADER) /* the size field leaves out the header */
@@ -72,6 +74,12 @@ static const struct {
      "Load a save from the save-import folder.\nYour current save is backed up first.", 1},
     /* the box shown when the row is chosen */
     {US, "In order to share save data between", "##(DOWNLOAD) from the server",
+     "Imports the save in the save-import folder.\nYour current save is backed up first.\n"
+     "The game then closes; start it again to play it.",
+     1},
+    /* the 1.09 update rewrote both texts; its help line is short */
+    {US, "##(DOWNLOAD) save data from ##(PSN).", NULL, "Load a save from save-import.", 1},
+    {US, "##(DOWNLOAD) save data from ##(PSN).\nIn order to share data", "that was used to ##(UPLOAD) data.",
      "Imports the save in the save-import folder.\nYour current save is backed up first.\n"
      "The game then closes; start it again to play it.",
      1},
@@ -149,7 +157,7 @@ static int edit_sheet(uintptr_t at, uint8_t *sheet)
         const uint32_t next = (uint32_t)(z - sheet) + 1;
         const char *cur = (const char *)sheet + p;
         for (unsigned k = 0; k < NEDITS; k++) {
-            if ((int)kind != k_edits[k].sheet || (k_edits[k].save_row && !save_rows))
+            if (k_sheets[kind].lang != k_edits[k].sheet || (k_edits[k].save_row && !save_rows))
                 continue;
             if (k_edits[k].also ? strncmp(cur, k_edits[k].from, strlen(k_edits[k].from)) ||
                                       !strstr(cur, k_edits[k].also)

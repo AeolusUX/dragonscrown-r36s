@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Kernel: memory blocks, threads, mutexes, lightweight mutexes, event flags,
+ * Kernel: memory blocks, threads, mutexes, condition variables, event flags,
  * time. Built on pthreads and mmap.
  */
 #define _GNU_SOURCE
@@ -237,6 +237,91 @@ static int hle_sceKernelDeleteLwMutex(uint32_t *work)
     }
     work[0] = 0;
     return SCE_OK;
+}
+
+typedef struct {
+    pthread_cond_t cond;
+    pthread_mutex_t *mutex;
+} LwCond;
+
+static int hle_sceKernelCreateLwCond(uint32_t *work, const char *name,
+                                    uint32_t attr, uint32_t *mutex_work, void *opt)
+{
+    pthread_mutex_t *mutex = (pthread_mutex_t *)(uintptr_t)mutex_work[0];
+    if (!mutex)
+        return SCE_KERNEL_ERROR_UNKNOWN_UID;
+    LwCond *cond = malloc(sizeof(*cond));
+    if (!cond)
+        return SCE_KERNEL_ERROR_NO_MEMORY;
+    int rc = pthread_cond_init(&cond->cond, NULL);
+    if (rc) {
+        free(cond);
+        return SCE_ERRNO(rc);
+    }
+    cond->mutex = mutex;
+    work[0] = (uint32_t)(uintptr_t)cond;
+    return SCE_OK;
+}
+
+static int hle_sceKernelDeleteLwCond(uint32_t *work)
+{
+    LwCond *cond = (LwCond *)(uintptr_t)work[0];
+    if (!cond)
+        return SCE_KERNEL_ERROR_UNKNOWN_UID;
+    int rc = pthread_cond_destroy(&cond->cond);
+    if (rc)
+        return SCE_ERRNO(rc);
+    free(cond);
+    work[0] = 0;
+    return SCE_OK;
+}
+
+static int hle_sceKernelWaitLwCond(uint32_t *work, uint32_t *timeout)
+{
+    LwCond *cond = (LwCond *)(uintptr_t)work[0];
+    if (!cond)
+        return SCE_KERNEL_ERROR_UNKNOWN_UID;
+    if (!timeout) {
+        int rc = pthread_cond_wait(&cond->cond, cond->mutex);
+        return rc ? SCE_ERRNO(rc) : SCE_OK;
+    }
+    struct timespec deadline, now;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += *timeout / 1000000;
+    deadline.tv_nsec += (*timeout % 1000000) * 1000;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_nsec -= 1000000000L;
+        deadline.tv_sec++;
+    }
+    int rc = pthread_cond_timedwait(&cond->cond, cond->mutex, &deadline);
+    clock_gettime(CLOCK_REALTIME, &now);
+    int64_t remaining = ((int64_t)deadline.tv_sec - now.tv_sec) * 1000000 +
+                        (deadline.tv_nsec - now.tv_nsec) / 1000;
+    if (remaining < 0)
+        *timeout = 0;
+    else if (remaining < *timeout)
+        *timeout = (uint32_t)remaining;
+    if (rc == ETIMEDOUT)
+        return SCE_KERNEL_ERROR_WAIT_TIMEOUT;
+    return rc ? SCE_ERRNO(rc) : SCE_OK;
+}
+
+static int hle_sceKernelSignalLwCond(uint32_t *work)
+{
+    LwCond *cond = (LwCond *)(uintptr_t)work[0];
+    if (!cond)
+        return SCE_KERNEL_ERROR_UNKNOWN_UID;
+    int rc = pthread_cond_signal(&cond->cond);
+    return rc ? SCE_ERRNO(rc) : SCE_OK;
+}
+
+static int hle_sceKernelSignalLwCondAll(uint32_t *work)
+{
+    LwCond *cond = (LwCond *)(uintptr_t)work[0];
+    if (!cond)
+        return SCE_KERNEL_ERROR_UNKNOWN_UID;
+    int rc = pthread_cond_broadcast(&cond->cond);
+    return rc ? SCE_ERRNO(rc) : SCE_OK;
 }
 
 /* ---- event flags ------------------------------------------------------- */
@@ -523,8 +608,15 @@ const HleNamed hle_kernel_table[] = {
     HLE("SceThreadmgr", sceKernelDeleteMutex),
     HLE("SceLibKernel", sceKernelCreateLwMutex),
     HLE("SceLibKernel", sceKernelLockLwMutexCB),
+    HLE_AS("SceLibKernel", "sceKernelLockLwMutex", hle_sceKernelLockLwMutexCB),
     HLE("SceLibKernel", sceKernelUnlockLwMutex2),
+    HLE_AS("SceLibKernel", "sceKernelUnlockLwMutex", hle_sceKernelUnlockLwMutex2),
     HLE("SceLibKernel", sceKernelDeleteLwMutex),
+    HLE("SceLibKernel", sceKernelCreateLwCond),
+    HLE("SceLibKernel", sceKernelDeleteLwCond),
+    HLE("SceLibKernel", sceKernelWaitLwCond),
+    HLE("SceLibKernel", sceKernelSignalLwCond),
+    HLE("SceLibKernel", sceKernelSignalLwCondAll),
     HLE("SceLibKernel", sceKernelCreateEventFlag),
     HLE("SceThreadmgr", sceKernelSetEventFlag),
     HLE("SceThreadmgr", sceKernelClearEventFlag),

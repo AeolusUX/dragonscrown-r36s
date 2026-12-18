@@ -10,7 +10,9 @@
 #include <stdint.h>
 
 #define VITA_ET_SCE_EXEC    0xFE00u /* fixed-address executable (eboot.bin) */
-#define VITA_ET_SCE_RELEXEC 0xFE04u /* relocatable module (.suprx) */
+#define VITA_ET_SCE_RELEXEC 0xFE04u /* relocatable executable or module */
+#define VITA_PT_LOAD        1u
+#define VITA_PT_SCE_RELA    0x60000000u
 
 typedef struct {
     uint32_t type;
@@ -43,6 +45,7 @@ typedef struct {
     uint32_t tls_start, tls_filesz, tls_memsz;
     VitaSegment *segments;
     uint32_t num_segments;
+    uint32_t num_relocations;
     VitaImportLib *imports;
     uint32_t num_imports;
 } VitaModule;
