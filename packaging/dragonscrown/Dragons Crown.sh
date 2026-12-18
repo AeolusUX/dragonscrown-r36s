@@ -66,38 +66,45 @@ encoder="$GAMEDIR/dcrt-etc2-build"
 # Shows dcrt's cache notice while a command runs, then closes it.
 with_notice() {
   "./$BINARY" --cache-progress > "$cache/.notice-out" &
+  # Remember the notice so it can be closed.
   local notice_pid=$!
-  "$@"
-  local status=$?
-  kill -KILL "$notice_pid" 2>/dev/null
-  wait "$notice_pid" 2>/dev/null
+  # Run the command and keep its exit status.
+  "$@"; local status=$?
+  # Close the notice.
+  kill -KILL "$notice_pid" 2>/dev/null; wait "$notice_pid" 2>/dev/null
   rm -f "$cache/.notice-out"
   return $status
 }
 
 # Encodes the game's textures to ETC2 at the size dcrt reports for this screen.
 prebuild_cache() {
+  # dcrt prints "tex-half <size>" once it knows the screen.
   local half=""
+  # Wait up to 10 s for it.
   for _ in $(seq 100); do
-    half=$(sed -n 's/^tex-half //p' "$cache/.notice-out" 2>/dev/null)
-    [ -n "$half" ] && break
-    kill -0 "$notice_pid" 2>/dev/null || break
+    # Stop waiting once the size is known or the notice has quit.
+    half=$(sed -n 's/^tex-half //p' "$cache/.notice-out" 2>/dev/null); [ -n "$half" ] && break; kill -0 "$notice_pid" 2>/dev/null || break
     sleep 0.1
   done
+  # Encode; the progress lines only feed the on-screen notice.
   [ -n "$half" ] || return 1
+  # Encoding stops after 15 minutes; it resumes on the next launch.
   timeout 900 "$encoder" --from-game gamedata "$cache" --half "$half" | grep -v '^progress '
   return "${PIPESTATUS[0]}"
 }
 
 prepare_cache=0
+# Make the shipped encoder executable.
 $ESUDO chmod +x "$encoder" 2>/dev/null
 if [ -x "$encoder" ]; then
   # First launch: build the texture cache from the game's archive (about a minute).
   if [ ! -f "$cache/.prebuild-v1" ] && mkdir -p "$cache"; then
     echo "Building texture cache from the game files..."
+    # Mark the cache built, or drop half-written files so the next launch resumes.
     if with_notice prebuild_cache; then
       touch "$cache/.prebuild-v1"
     else
+      # Drop half-written cache files.
       rm -f -- "$cache/"*.etc2.tmp.??????
       echo "Texture cache build stopped. It continues on the next launch."
     fi
@@ -109,6 +116,7 @@ if [ -x "$encoder" ]; then
   # First session: capture textures the game makes while running, encoded after a clean exit.
   if [ ! -f "$cache/.initial-build-v1" ] && mkdir -p "$capture"; then
     prepare_cache=1
+    # Capture only when no textures are waiting to be encoded.
     if ! compgen -G "$capture/*.rgba" >/dev/null; then
       export DCRT_ETC2_CAPTURE="$capture" DCRT_ETC2_CAPTURE_AUTO=1
     fi
@@ -122,6 +130,7 @@ echo "=== $BINARY exited with code $game_status ==="
 # Encode the captured textures after a clean exit.
 if [ "$prepare_cache" = 1 ] && [ "$game_status" = 0 ] && compgen -G "$capture/*.rgba" >/dev/null; then
   echo "Preparing textures for the next launch..."
+  # Mark the first-session build done once the captured textures are encoded.
   if with_notice timeout 120 "$encoder" "$capture" "$cache" --consume; then
     touch "$cache/.initial-build-v1"
   else
