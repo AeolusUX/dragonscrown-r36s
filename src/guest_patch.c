@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * See guest_patch.h.
  */
+#define _GNU_SOURCE /* process_vm_readv, memmem */
 #include "guest_patch.h"
 
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/uio.h>
 
 int guest_hook_thumb(uint32_t addr, const uint8_t expect[8], void *fn)
 {
@@ -345,6 +348,225 @@ static void net_unlock(uint32_t base, uint32_t size)
             (uint32_t)(uintptr_t)(hit + 28));
 }
 
+/* title.mbs (the title menu's sprite file, loaded by the game) draws each
+ * row's cursor bar at a fixed height: Start -80, Upload -30, Download 20,
+ * Options 70, Gallery 120, Store 170. With Upload hidden the rows below it
+ * sit one row (50) higher, so their bars are moved up to match. Each row's
+ * own background and art stay as they are. Sections from the header at
+ * 0x80: transforms (36 bytes, x and y first), frames (32 bytes, transform
+ * index at +4), animations (48 bytes, name at +0x10, first track at +0x28,
+ * track count at +0x2a) and tracks (20 bytes, first frame, frame count). */
+static int (*g_row_anim_guest)(void *, int);
+static uint8_t *g_title_mbs;
+
+static int mbs_anim(const uint8_t *m, uint32_t an, uint32_t na, const char *name)
+{
+    for (uint32_t i = 0; i < na; i++)
+        if (!strncmp((const char *)m + an + i * 0x30 + 0x10, name, 24))
+            return (int)i;
+    return -1;
+}
+
+/* Marks the transforms an animation uses whose y is `y`. */
+static void mbs_mark(const uint8_t *m, const uint32_t *s, int anim, float y, uint8_t *mark, uint32_t ng)
+{
+    if (anim < 0)
+        return;
+    const uint8_t *a = m + s[6] + anim * 0x30;
+    uint16_t t0;
+    memcpy(&t0, a + 0x28, 2);
+    for (unsigned t = t0; t < t0 + a[0x2a] && s[7] + (t + 1) * 20 <= s[9]; t++) {
+        uint16_t f0, nf;
+        memcpy(&f0, m + s[7] + t * 20, 2);
+        memcpy(&nf, m + s[7] + t * 20 + 2, 2);
+        for (unsigned f = f0; f < (unsigned)f0 + nf && s[5] + (f + 1) * 32 <= s[1]; f++) {
+            uint16_t g;
+            memcpy(&g, m + s[5] + f * 32 + 4, 2);
+            if (g >= ng)
+                continue;
+            float gy;
+            memcpy(&gy, m + s[4] + g * 36 + 4, 4);
+            if (y != y || gy == y)
+                mark[g] = 1;
+        }
+    }
+}
+
+/* In a row's "chosen" animation every other row fades out (transforms
+ * with alpha 0). The row above the chosen one now sits where the chosen
+ * row was drawn: point its fade at the row below instead, a transform that
+ * is the same apart from y. Frames belong to one animation only. */
+static int mbs_move_fade(uint8_t *m, const uint32_t *s, int anim, float from, float to, uint32_t ng)
+{
+    if (anim < 0)
+        return 0;
+    const uint8_t *a = m + s[6] + anim * 0x30;
+    uint16_t t0;
+    int n = 0;
+    memcpy(&t0, a + 0x28, 2);
+    for (unsigned t = t0; t < t0 + a[0x2a] && s[7] + (t + 1) * 20 <= s[9]; t++) {
+        uint16_t f0, nf;
+        memcpy(&f0, m + s[7] + t * 20, 2);
+        memcpy(&nf, m + s[7] + t * 20 + 2, 2);
+        for (unsigned f = f0; f < (unsigned)f0 + nf && s[5] + (f + 1) * 32 <= s[1]; f++) {
+            uint16_t g;
+            memcpy(&g, m + s[5] + f * 32 + 4, 2);
+            const uint8_t *r = m + s[4] + g * 36;
+            float y;
+            if (g >= ng || r[35] != 0)
+                continue;
+            memcpy(&y, r + 4, 4);
+            if (y != from)
+                continue;
+            for (uint16_t h = 0; h < ng; h++) {
+                const uint8_t *q = m + s[4] + h * 36;
+                float hy;
+                memcpy(&hy, q + 4, 4);
+                if (hy == to && !memcmp(q, r, 4) && !memcmp(q + 8, r + 8, 28)) {
+                    memcpy(m + s[5] + f * 32 + 4, &h, 2);
+                    n++;
+                    break;
+                }
+            }
+        }
+    }
+    return n;
+}
+
+static int mbs_fix(uint8_t *m)
+{
+    uint32_t s[10], size;
+    memcpy(s, m + 0x80, sizeof(s));
+    memcpy(&size, m + 4, 4);
+    /* Once loaded, the game turns the section offsets into addresses. */
+    for (unsigned k = 0; k < 10; k++)
+        if (s[k] >= (uint32_t)(uintptr_t)m)
+            s[k] -= (uint32_t)(uintptr_t)m;
+    if (s[9] >= size || !(s[4] < s[5] && s[5] < s[1] && s[1] < s[6] && s[6] < s[7] && s[7] < s[9]))
+        return -1;
+    const uint32_t ng = (s[5] - s[4]) / 36, na = (s[7] - s[6]) / 0x30;
+    if (ng > 4096)
+        return -1;
+    uint8_t keep[4096] = {0}, mark[4096] = {0};
+    /* the separator lines and the per-row shading are shared by all rows */
+    mbs_mark(m, s, mbs_anim(m, s[6], na, "START_0"), NAN, keep, ng);
+    mbs_mark(m, s, mbs_anim(m, s[6], na, "START_1"), NAN, keep, ng);
+    static const struct { const char *row; float y; } rows[] = {
+        {"DOWNLOAD", 20}, {"OPTION", 70}, {"GALLERY", 120}, {"PSSTORE", 170}};
+    /* _0 is the cursor on the row, _1 the row chosen. (The _0_1 and _1_1
+     * variants are a seven-row layout with an Install row; not used.) */
+    static const char *const suffix[] = {"_0", "_1"};
+    for (unsigned r = 0; r < 4; r++)
+        for (unsigned k = 0; k < 2; k++) {
+            char name[24];
+            snprintf(name, sizeof(name), "%s%s", rows[r].row, suffix[k]);
+            mbs_mark(m, s, mbs_anim(m, s[6], na, name), rows[r].y, mark, ng);
+        }
+    /* Already moved (the game keeps the file loaded): Download's bar is
+     * then no longer at 20. */
+    uint8_t dl[4096] = {0};
+    mbs_mark(m, s, mbs_anim(m, s[6], na, "DOWNLOAD_0"), 20, dl, ng);
+    int any = 0, moved = 0;
+    for (uint32_t g = 0; g < ng; g++)
+        any |= dl[g] && !keep[g];
+    if (!any)
+        return 0;
+    for (unsigned r = 0; r < 4; r++) {
+        char name[24];
+        snprintf(name, sizeof(name), "%s_1", rows[r].row);
+        moved += mbs_move_fade(m, s, mbs_anim(m, s[6], na, name), rows[r].y - 50, rows[r].y, ng);
+    }
+    for (uint32_t g = 0; g < ng; g++)
+        if (mark[g] && !keep[g]) {
+            float y;
+            memcpy(&y, m + s[4] + g * 36 + 4, 4);
+            y -= 50;
+            memcpy(m + s[4] + g * 36 + 4, &y, 4);
+            moved++;
+        }
+    return moved;
+}
+
+static int is_title_mbs(const uint8_t *p)
+{
+    return !memcmp(p, "FMBS", 4) && !memcmp(p + 0xb4, "title.mbs", 10);
+}
+
+/* Finds title.mbs in the game's memory (the rw anonymous mappings). Read
+ * through process_vm_readv, which fails instead of faulting on a page that
+ * is mapped but not readable. */
+static uint8_t *find_title_mbs(void)
+{
+    FILE *f = fopen("/proc/self/maps", "r");
+    char line[512];
+    uint8_t *hit = NULL;
+    static uint8_t buf[65536 + 0x100];
+    while (f && !hit && fgets(line, sizeof(line), f)) {
+        unsigned long lo, hi;
+        char perms[8];
+        int path = 0;
+        if (sscanf(line, "%lx-%lx %7s %*s %*s %*s %n", &lo, &hi, perms, &path) < 3 || perms[0] != 'r' || perms[1] != 'w')
+            continue;
+        if (path && line[path] && line[path] != '\n' && strncmp(line + path, "[heap]", 6))
+            continue;
+        for (unsigned long at = lo; !hit && at < hi; at += 65536) {
+            size_t n = hi - at < sizeof(buf) ? hi - at : sizeof(buf);
+            struct iovec l = {buf, n}, r = {(void *)at, n};
+            ssize_t got = process_vm_readv(getpid(), &l, 1, &r, 1, 0);
+            if (got < 0x100)
+                continue;
+            for (uint8_t *p = buf; (p = memmem(p, buf + got - 0x100 - p, "FMBS", 4)) && p < buf + 65536; p += 4) {
+                uint32_t size;
+                memcpy(&size, p + 4, 4);
+                const unsigned long a = at + (p - buf);
+                if (getenv("DCRT_TRACE_MBS"))
+                    fprintf(stderr, "[dcrt] mbs: FMBS at %#lx (%s) size %#x, region %#lx-%#lx\n", a,
+                            is_title_mbs(p) ? "title" : "other", size, lo, hi);
+                /* the whole file must lie in this mapping */
+                if (is_title_mbs(p) && a + size <= hi) {
+                    hit = (uint8_t *)a;
+                    break;
+                }
+            }
+        }
+    }
+    if (f)
+        fclose(f);
+    return hit;
+}
+
+static void title_mbs_fix(void)
+{
+    uint8_t head[0xc0];
+    struct iovec l = {head, sizeof(head)}, r = {g_title_mbs, sizeof(head)};
+    if (!g_title_mbs || process_vm_readv(getpid(), &l, 1, &r, 1, 0) != (ssize_t)sizeof(head) || !is_title_mbs(head))
+        g_title_mbs = find_title_mbs();
+    if (!g_title_mbs)
+        return;
+    const int moved = mbs_fix(g_title_mbs);
+    if (moved > 0)
+        fprintf(stderr, "[dcrt] title menu: %d cursor bar parts moved up one row (title.mbs at %p)\n", moved, (void *)g_title_mbs);
+    else if (moved < 0) {
+        fprintf(stderr, "[dcrt] title menu: title.mbs not understood, bars left as they are\n");
+        g_title_mbs = NULL;
+    }
+}
+
+/* Called by the menu (through the stub) for the cursor row's animation. */
+static int title_row_anim(void *menu, int idx)
+{
+    static int failed;
+    if (!failed) {
+        title_mbs_fix();
+        failed = !g_title_mbs;
+        if (failed)
+            fprintf(stderr, "[dcrt] title menu: title.mbs not found, bars left as they are\n");
+    }
+    if (idx >= 4)
+        idx++;
+    return g_row_anim_guest(menu, idx);
+}
+
 /* Hides Upload Save Data, the second title menu row (PSN cross-save, which
  * can't work here). The menu adds its rows one by one at startup and the
  * list takes its row count from them, so the cursor follows. The tables
@@ -372,14 +594,6 @@ static void hide_upload_row(uint32_t base, uint32_t size)
         /* row -> help text: 354,355,356,357,358,360 -> 354,356,357,358,360 */
         {g_sites->help_tab, 12, {0x06, 0, 0x09, 0, 0x0c, 0, 0x0f, 0, 0x12, 0, 0x15, 0},
          {0x06, 0, 0x0c, 0, 0x0f, 0, 0x12, 0, 0x15, 0, 0x15, 0}},
-        /* the rows below the hidden one move up, and so must their
-         * "chosen" animations, else they play on the row underneath */
-        {g_sites->chosen_anim[0], 2, {11, 0x21}, {10, 0x21}},
-        {g_sites->chosen_anim[1], 2, {35, 0x21}, {34, 0x21}},
-        {g_sites->chosen_anim[2], 2, {12, 0x21}, {11, 0x21}},
-        {g_sites->chosen_anim[3], 2, {36, 0x21}, {35, 0x21}},
-        {g_sites->chosen_anim[4], 2, {13, 0x21}, {12, 0x21}},
-        {g_sites->chosen_anim[5], 2, {37, 0x21}, {36, 0x21}},
     };
     if (g_sites->help_tbb) {
         /* the same shift as byte offsets: 3,6,9,12,15,18 -> 3,9,12,15,18,18 */
@@ -396,9 +610,10 @@ static void hide_upload_row(uint32_t base, uint32_t size)
             fprintf(stderr, "[dcrt] patch %#x: unexpected code, Upload Save Data left in the menu\n", k[i].addr);
             return;
         }
-    /* The cursor row's background is animation row + 3, also laid out for
-     * six rows: from the hidden row on it must be row + 4. Each BL fetching
-     * it goes to a stub (adds r1, #3 / adds r0, r6, #0 just before it). */
+    /* The cursor row's animation (row + 3, bar and background together)
+     * is laid out for six rows: from the hidden row on it must be row + 4,
+     * and title.mbs then moves those rows' bars up one row (title_mbs_fix).
+     * Both BLs fetching it go to title_row_anim. */
     uint8_t *page = stub_page(base, size);
     for (unsigned i = 0; i < 2; i++) {
         uint8_t want[8] = {0x03, 0x31, 0x30, 0x1c};
@@ -408,13 +623,15 @@ static void hide_upload_row(uint32_t base, uint32_t size)
             return;
         }
     }
+    /* ldr.w pc, [pc, #0]; .word title_row_anim */
+    uint8_t *stub = page + 16;
+    static const uint8_t ldr_pc[4] = {0xdf, 0xf8, 0x00, 0xf0};
+    memcpy(stub, ldr_pc, 4);
+    const uint32_t fn = (uint32_t)(uintptr_t)title_row_anim;
+    memcpy(stub + 4, &fn, 4);
+    __builtin___clear_cache((char *)stub, (char *)stub + 8);
+    g_row_anim_guest = (int (*)(void *, int))(uintptr_t)(g_sites->row_anim_fn | 1);
     for (unsigned i = 0; i < 2; i++) {
-        /* cmp r1, #4; blt 1f; adds r1, #1; 1: b.w row_anim_fn */
-        uint8_t *stub = page + 16 + 16 * i;
-        static const uint8_t pre[6] = {0x04, 0x29, 0x00, 0xdb, 0x01, 0x31};
-        memcpy(stub, pre, 6);
-        thumb_branch((uint32_t)(uintptr_t)(stub + 6), g_sites->row_anim_fn, stub + 6, 0);
-        __builtin___clear_cache((char *)stub, (char *)stub + 10);
         uint8_t bl[4];
         thumb_bl(g_sites->bg_bl[i], (uint32_t)(uintptr_t)stub, bl);
         if (poke(g_sites->bg_bl[i], bl, 4))
