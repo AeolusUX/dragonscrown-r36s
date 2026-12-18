@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * dcgl client: a stand-in libSDL2-2.0.so.0 for 32-bit dcrt on firmware with
+ * dcgl client: libdcglshim.so, a stand-in SDL2 library for 32-bit dcrt on firmware with
  * no 32-bit GPU driver (muOS on PowerVR devices). Window and GL calls go to
  * dcgl-server, a 64-bit process that owns the real window and an OpenGL ES
  * 3.x context; everything else is passed to the firmware's 32-bit SDL. */
@@ -730,7 +730,7 @@ FWD(const uint8_t *, SDL_GetKeyboardState, (int *n), (n))
 FWD(void *, SDL_GameControllerGetJoystick, (void *c), (c))
 FWD(int, SDL_JoystickNumButtons, (void *j), (j))
 FWD(uint8_t, SDL_JoystickGetButton, (void *j, int b), (j, b))
-/* hle_audio.c dlopens libSDL2-2.0.so.0 too and gets this library. */
+/* hle_audio.c dlopens DCRT_SDL_LIB too and gets this library. */
 FWD(uint32_t, SDL_OpenAudioDevice, (const char *d, int c, const void *want, void *have, int ch), (d, c, want, have, ch))
 FWDV(SDL_PauseAudioDevice, (uint32_t d, int p), (d, p))
 FWD(int, SDL_QueueAudio, (uint32_t d, const void *b, uint32_t n), (d, b, n))

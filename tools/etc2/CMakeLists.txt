@@ -25,3 +25,5 @@ target_compile_features(dcrt-etc2-build PRIVATE cxx_std_20)
 target_include_directories(dcrt-etc2-build PRIVATE ../../src/gxm
   ${etc2comp_SOURCE_DIR}/EtcLib/Etc ${etc2comp_SOURCE_DIR}/EtcLib/EtcCodec)
 target_link_libraries(dcrt-etc2-build PRIVATE EtcLib etcpak_lite Threads::Threads)
+# Ship without debug info.
+target_link_options(dcrt-etc2-build PRIVATE -s)

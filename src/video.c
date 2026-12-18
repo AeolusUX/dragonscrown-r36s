@@ -165,7 +165,9 @@ static void present_thread_start(void);
 
 static int load_sdl(void)
 {
-    const char *names[] = {"libSDL2-2.0.so.0", "libSDL2.so", NULL};
+    /* DCRT_SDL_LIB: the launcher points it at the dcgl stand-in on muOS PowerVR. */
+    const char *lib = getenv("DCRT_SDL_LIB");
+    const char *names[] = {lib && *lib ? lib : "libSDL2-2.0.so.0", "libSDL2.so", NULL};
     void *h = NULL;
     for (int i = 0; names[i] && !h; i++)
         h = dlopen(names[i], RTLD_NOW | RTLD_GLOBAL);

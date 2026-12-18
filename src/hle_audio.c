@@ -166,7 +166,8 @@ static int audio_ready(void)
         fprintf(stderr, "[dcrt] audio: off (DCRT_AUDIO=0)\n");
         return state;
     }
-    void *h = dlopen("libSDL2-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
+    const char *lib = getenv("DCRT_SDL_LIB"); /* same SDL as video.c */
+    void *h = dlopen(lib && *lib ? lib : "libSDL2-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
     if (!h) {
         fprintf(stderr, "[dcrt] audio: no SDL2 (%s)\n", dlerror());
         return state;

@@ -43,7 +43,7 @@ jobs:
             build-etc2-armhf/dcrt-etc2-build
             build-etc2-armhf/_deps/etc2comp-src/LICENSE
             build-dcgl/dcgl-server
-            build-dcgl/libSDL2-2.0.so.0
+            build-dcgl/libdcglshim.so
           retention-days: 3
           if-no-files-found: error
       - name: Synthetic test under qemu-arm

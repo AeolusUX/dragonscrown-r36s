@@ -45,13 +45,9 @@ export DCRT_SAVE="$GAMEDIR/save"
 export DCRT_RING=unsync
 mkdir -p "$DCRT_SAVE"
 
-# muOS on PowerVR devices (A133P) has no 32-bit GPU driver, and its 32-bit
-# GL forwarder (mugl) offers only OpenGL ES 2.0. Draw through dcgl instead:
-# a 64-bit helper that runs dcrt's OpenGL ES 3.1 calls on the 64-bit driver.
-# DCRT_DCGL=1 forces it, DCRT_DCGL=0 turns it off.
-if [ -x "$GAMEDIR/dcgl/dcgl-server" ] && [ "${DCRT_DCGL:-auto}" != 0 ] &&
-   { [ "${DCRT_DCGL:-auto}" = 1 ] || grep -q mugl /usr/lib32/libGLESv2.so.2 2>/dev/null; }; then
-  export LD_LIBRARY_PATH="$GAMEDIR/dcgl${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" DCRT_GL_FORWARDER=1
+# muOS PowerVR (A133P) has no 32-bit GLES 3 driver: draw through the 64-bit dcgl helper.
+if [ -x "$GAMEDIR/dcgl/dcgl-server" ] && grep -q mugl /usr/lib32/libGLESv2.so.2 2>/dev/null; then
+  export DCRT_SDL_LIB="$GAMEDIR/dcgl/libdcglshim.so" DCRT_GL_FORWARDER=1
   echo "graphics: dcgl (64-bit GL helper)"
 fi
 
@@ -63,56 +59,58 @@ fi
 $GPTOKEYB "$BINARY" &
 pm_platform_helper "$GAMEDIR/$BINARY"
 
-prepare_cache=0
 cache="$GAMEDIR/texturecache"
 capture="$cache/capture"
 encoder="$GAMEDIR/dcrt-etc2-build"
-if [ "${DCRT_ETC2_AUTO:-1}" != 0 ] && [ -f "$encoder" ] &&
-   [ -z "${DCRT_ETC2_CACHE:-}" ] && [ -z "${DCRT_ETC2_CAPTURE:-}" ]; then
-  $ESUDO chmod +x "$encoder" 2>/dev/null
-  if [ -x "$encoder" ]; then
-    # Before the first launch, build the cache straight from the game's
-    # archive (about a minute on an RK3326). dcrt's cache notice reports
-    # which textures it halves on this screen, so the encoder stores the
-    # same sizes. Textures the game makes at run time are still captured
-    # during play and encoded after a clean exit.
-    if [ ! -f "$cache/.prebuild-v1" ] && mkdir -p "$cache"; then
-      echo "Building texture cache from the game files..."
-      if (
-        notice="$cache/.notice-out"
-        "./$BINARY" --cache-progress > "$notice" &
-        notice_pid=$!
-        trap 'kill -KILL "$notice_pid" 2>/dev/null; wait "$notice_pid" 2>/dev/null; rm -f "$notice"' EXIT
-        half=""
-        for _ in $(seq 100); do
-          half=$(sed -n 's/^tex-half //p' "$notice" 2>/dev/null)
-          [ -n "$half" ] && break
-          kill -0 "$notice_pid" 2>/dev/null || break
-          sleep 0.1
-        done
-        [ -n "$half" ] || exit 1
-        prebuild=("$encoder" --from-game gamedata "$cache" --half "$half")
-        if command -v timeout >/dev/null 2>&1; then
-          prebuild=(timeout 900 "${prebuild[@]}")
-        fi
-        "${prebuild[@]}" | grep -v '^progress '
-        exit "${PIPESTATUS[0]}"
-      ); then
-        touch "$cache/.prebuild-v1"
-      else
-        rm -f -- "$cache/"*.etc2.tmp.??????
-        echo "Texture cache build stopped. It continues on the next launch."
-      fi
+
+# Shows dcrt's cache notice while a command runs, then closes it.
+with_notice() {
+  "./$BINARY" --cache-progress > "$cache/.notice-out" &
+  local notice_pid=$!
+  "$@"
+  local status=$?
+  kill -KILL "$notice_pid" 2>/dev/null
+  wait "$notice_pid" 2>/dev/null
+  rm -f "$cache/.notice-out"
+  return $status
+}
+
+# Encodes the game's textures to ETC2 at the size dcrt reports for this screen.
+prebuild_cache() {
+  local half=""
+  for _ in $(seq 100); do
+    half=$(sed -n 's/^tex-half //p' "$cache/.notice-out" 2>/dev/null)
+    [ -n "$half" ] && break
+    kill -0 "$notice_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  [ -n "$half" ] || return 1
+  timeout 900 "$encoder" --from-game gamedata "$cache" --half "$half" | grep -v '^progress '
+  return "${PIPESTATUS[0]}"
+}
+
+prepare_cache=0
+$ESUDO chmod +x "$encoder" 2>/dev/null
+if [ -x "$encoder" ]; then
+  # First launch: build the texture cache from the game's archive (about a minute).
+  if [ ! -f "$cache/.prebuild-v1" ] && mkdir -p "$cache"; then
+    echo "Building texture cache from the game files..."
+    if with_notice prebuild_cache; then
+      touch "$cache/.prebuild-v1"
+    else
+      rm -f -- "$cache/"*.etc2.tmp.??????
+      echo "Texture cache build stopped. It continues on the next launch."
     fi
-    if compgen -G "$cache/*.etc2" >/dev/null; then
-      export DCRT_ETC2_CACHE="$cache"
-    fi
-    if [ ! -f "$cache/.initial-build-v1" ] && mkdir -p "$capture"; then
-      prepare_cache=1
-      if ! compgen -G "$capture/*.rgba" >/dev/null; then
-        export DCRT_ETC2_CAPTURE="$capture"
-        export DCRT_ETC2_CAPTURE_AUTO=1
-      fi
+  fi
+  # Use the cache once it has entries.
+  if compgen -G "$cache/*.etc2" >/dev/null; then
+    export DCRT_ETC2_CACHE="$cache"
+  fi
+  # First session: capture textures the game makes while running, encoded after a clean exit.
+  if [ ! -f "$cache/.initial-build-v1" ] && mkdir -p "$capture"; then
+    prepare_cache=1
+    if ! compgen -G "$capture/*.rgba" >/dev/null; then
+      export DCRT_ETC2_CAPTURE="$capture" DCRT_ETC2_CAPTURE_AUTO=1
     fi
   fi
 fi
@@ -121,26 +119,14 @@ fi
 game_status=$?
 echo "=== $BINARY exited with code $game_status ==="
 
-if [ "$prepare_cache" = 1 ] && [ "$game_status" = 0 ]; then
-  for texture in "$capture"/*.rgba; do
-    [ -f "$texture" ] || break
-    echo "Preparing textures for the next launch..."
-    encode=("$encoder" "$capture" "$cache" --consume)
-    if command -v timeout >/dev/null 2>&1; then
-      encode=(timeout 120 "${encode[@]}")
-    fi
-    if (
-      "./$BINARY" --cache-progress &
-      notice_pid=$!
-      trap 'kill -KILL "$notice_pid" 2>/dev/null; wait "$notice_pid" 2>/dev/null' EXIT
-      "${encode[@]}"
-    ); then
-      touch "$cache/.initial-build-v1"
-    else
-      echo "Texture preparation stopped. Completed entries can still be used."
-    fi
-    break
-  done
+# Encode the captured textures after a clean exit.
+if [ "$prepare_cache" = 1 ] && [ "$game_status" = 0 ] && compgen -G "$capture/*.rgba" >/dev/null; then
+  echo "Preparing textures for the next launch..."
+  if with_notice timeout 120 "$encoder" "$capture" "$cache" --consume; then
+    touch "$cache/.initial-build-v1"
+  else
+    echo "Texture preparation stopped. Completed entries can still be used."
+  fi
 fi
 
 pm_finish
