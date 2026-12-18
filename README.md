@@ -101,6 +101,11 @@ the same folder names and layout.
    Not `gamedata/PCSE00019/eboot.bin`: the port doesn't use that
    folder level. Delete the `README.txt` placeholder in `gamedata` if you
    like.
+   **US 1.09 update (optional):** after the base game, copy your decrypted
+   1.09 patch files (`eboot.bin`, `sce_module/`, `DRACRO_PATCH.CPK`,
+   `DRACRO_PATCH_US.CPK`, `sce_sys/`) over them into the same `gamedata`
+   folder, replacing the base files. For co-op, every handheld needs the
+   same version.
 5. **Eject the card safely** in your PC, then put it back in the handheld
    and start it. If the game doesn't show
    up under Ports, refresh the games list (on dArkOS: Start, then
